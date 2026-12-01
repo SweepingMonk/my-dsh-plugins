@@ -4,7 +4,7 @@ title: Mermaid 预览示例
 
 # Markdown + Mermaid
 
-普通 Markdown、**加粗**、表格和代码块仍由内置渲染器输出。
+把以下围栏放入聊天消息验证；右侧文档预览不受插件影响。聊天普通 Markdown、**加粗**、表格和代码块仍由宿主输出。
 
 ## 流程图
 
@@ -27,7 +27,7 @@ sequenceDiagram
 
 ## 引用里的图表
 
-> 增强器只看代码块本身，所以嵌在引用、列表里的围栏同样会变成图表：
+> 聊天 fence slot 按语言分发，嵌在引用、列表里的 Mermaid 围栏也应渲染：
 >
 > ```mermaid
 > graph TD

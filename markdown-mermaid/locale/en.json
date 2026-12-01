@@ -1,1 +1,1 @@
-{"meta":{"title":"Markdown Mermaid","description":"Replaces rendered Mermaid fences in Markdown previews and chat with zoomable diagrams, without taking over the built-in renderer; errors keep the source."}}
+{"meta":{"title":"Chat Mermaid","description":"Renders zoomable Mermaid diagrams through the chat Markdown fence slot. Streaming and errors retain the native code block. Document previews are unchanged."}}

@@ -65,6 +65,8 @@ dsh plugin --profile <profile> add /Users/wang/Workspace/projects/my-dsh-plugins
 
 ## 验证
 
+通用方法见 [仓库测试指南](<../docs/testing.md>)，结果可按 [验收模板](<../docs/templates/test-report.md>) 记录。以下语法检查不是行为测试；真实请求需另行确认授权范围。
+
 ```bash
 # 语法检查
 node --check index.js

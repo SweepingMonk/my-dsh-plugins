@@ -1,9 +1,9 @@
 {
   "name": "@local/markdown-mermaid",
-  "version": "1.1.2",
+  "version": "1.2.2",
   "private": true,
   "type": "module",
-  "description": "Enhance the built-in Markdown preview by drawing its Mermaid code blocks as diagrams",
+  "description": "Render Mermaid diagrams in DSH chat through the Markdown fence slot",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -32,7 +32,8 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node test/enhancer.test.mjs && node test/zoom-contract.test.mjs"
+    "test": "node --test --test-timeout=5000 test/*.test.mjs",
+    "test:coverage": "node --test --test-timeout=5000 --experimental-test-coverage --test-coverage-include='src/diagram-*.js' --test-coverage-include='src/zoom.js' test/*.test.mjs"
   },
   "dependencies": {
     "mermaid": "11.12.0"
