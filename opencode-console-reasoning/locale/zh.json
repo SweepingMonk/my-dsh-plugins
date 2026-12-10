@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "OpenCode console 推理深度",
+    "description": "为 opencode-console 写入 DSH home patch 的模型恢复推理深度选择器。"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "OpenCode console reasoning",
+    "description": "Restores the reasoning-depth picker for models that opencode-console configures in the DeepSeek Harness home patch."
+  }
+}

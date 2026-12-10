@@ -1,0 +1,13 @@
+# Restores the reasoning-effort metadata that `npx @opencode/console setup
+# deepseek-harness` omits from the `llm-pi-ai` route block it owns in the home
+# patch ($DSH_HOME/cordis.patch.yml).
+#
+# The console block is the highest-priority configuration layer that carries
+# those routes, so the Models settings page cannot write them (configReader
+# refuses an entry a home patch overrides) and a bundle patch cannot override
+# them either. This plugin therefore rewrites only that approved block, from the
+# pi-ai catalog shipped with the running Harness, and re-checks it because the
+# console replaces the block on every sync.
+- insert:
+    - id: opencode-console-reasoning
+      name: '@local/opencode-console-reasoning'
