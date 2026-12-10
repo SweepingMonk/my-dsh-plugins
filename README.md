@@ -7,6 +7,7 @@
 - [Chat Mermaid](<markdown-mermaid/README.md>)：通过聊天 Markdown fence 扩展点显示 Mermaid 图表。
 - [Chat SVG](<markdown-svg/README.md>)：在聊天中预览静态 SVG，支持源码切换和放大查看。
 - [Exa web search](<web-search-exa/README.md>)：提供搜索与抓取后端。
+- [OpenCode console reasoning](<opencode-console-reasoning/README.md>)：为 opencode-console 写入 home patch 的模型路由补回推理深度档位。
 
 ## 开发与验证
 
