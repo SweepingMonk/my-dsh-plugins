@@ -5,10 +5,12 @@
 ## 插件
 
 - [Chat Mermaid](<markdown-mermaid/README.md>)：通过聊天 Markdown fence 扩展点显示 Mermaid 图表。
+- [Chat SVG](<markdown-svg/README.md>)：在聊天中预览静态 SVG，支持源码切换和放大查看。
 - [Exa web search](<web-search-exa/README.md>)：提供搜索与抓取后端。
 
 ## 开发与验证
 
+- [插件 UI 规范](<docs/ui-guidelines.md>)：以 DSH 原生界面为基准，按场景选用控件、布局与交互，附 Chat 图形预览设计和验收清单。
 - [通用测试指南](<docs/testing.md>)：如何选择验证层次、设计可控异步测试、管理资源所有权及精简用例。
 - [Agent 工作清单](<AGENTS.md>)：三阶段开发流程（澄清不确定点 → 设计与验收标准 → 实现与验证）、环境事实、命令速查、易踩的坑与交付要求。
 - [验收报告模板](<docs/templates/test-report.md>)：记录假设、命令、证据、未覆盖部分和结论。

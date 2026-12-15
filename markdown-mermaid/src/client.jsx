@@ -1,42 +1,29 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createDiagramRenderer } from './diagram-renderer.js';
 import { createDiagramSession, sameDiagramInput, shouldShowSource } from './diagram-session.js';
-import { clampZoom, fitZoom } from './zoom.js';
+import { clampZoom, fitZoom, wheelZoom, zoomPercent } from './zoom.js';
+import { css, Icon } from './preview-ui.jsx';
 
 const NS = 'localMarkdownMermaid';
 const VERSION = typeof __PLUGIN_VERSION__ === 'undefined' ? '0.0.0' : __PLUGIN_VERSION__;
 const dictionaries = {
-  en: { loading: 'Rendering Mermaid diagram…', error: 'Unable to render this Mermaid diagram. Check its syntax below.', source: 'Mermaid source', diagram: 'Mermaid diagram', tooLarge: 'Diagram exceeds the 50,000-character preview limit.', enlarge: 'Enlarge preview', close: 'Close', zoomIn: 'Zoom in', zoomOut: 'Zoom out', fit: 'Fit to window', actual: 'Actual size', zoomHint: 'Scroll to pan · Ctrl/⌘ + wheel to zoom · Esc to close' },
-  zh: { loading: '正在渲染 Mermaid 图表…', error: 'Mermaid 图表渲染失败，请检查下方语法。', source: 'Mermaid 源码', diagram: 'Mermaid 图表', tooLarge: '图表超过 50,000 字符的预览限制。', enlarge: '放大预览', close: '关闭', zoomIn: '放大', zoomOut: '缩小', fit: '适应窗口', actual: '原始大小', zoomHint: '滚动平移 · Ctrl/⌘ + 滚轮缩放 · Esc 关闭' },
+  en: {
+    loading: 'Rendering Mermaid diagram…', error: 'Could not render this diagram. Check the syntax below.',
+    imageError: 'Could not load the diagram image. The source is available below.',
+    tooLarge: 'Diagram exceeds the 50,000-character preview limit.', details: 'Error details',
+    source: 'View source', back: 'Back to preview', diagram: 'Mermaid diagram', enlarge: 'Enlarge preview',
+    close: 'Close', zoomIn: 'Zoom in', zoomOut: 'Zoom out', zoom: 'Zoom',
+    fit: 'Fit to window', actual: 'Actual size',
+  },
+  zh: {
+    loading: '正在渲染 Mermaid 图表…', error: '图表渲染失败，请检查下方源码的语法。',
+    imageError: '图表图片加载失败，可查看下方源码。',
+    tooLarge: '图表超过 50,000 字符的预览限制。', details: '错误详情',
+    source: '查看源码', back: '返回预览', diagram: 'Mermaid 图表', enlarge: '放大预览',
+    close: '关闭', zoomIn: '放大', zoomOut: '缩小', zoom: '缩放',
+    fit: '适应窗口', actual: '原始大小',
+  },
 };
-const css = `
-.local-mm-diagram{position:relative;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;margin:0;padding:12px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;line-height:1.6}
-.local-mm-diagram img{display:block;margin:auto;max-width:100%}
-.local-mm-diagram pre[role=note]{white-space:pre-wrap;overflow:auto;max-height:160px;margin:8px 0 0;padding:10px;border-radius:6px;background:var(--dsw-alias-bg-base);font:inherit}
-.local-mm-diagram details{margin-top:8px;font-size:12px;color:var(--dsw-alias-label-secondary)}
-.local-mm-diagram summary{cursor:pointer}
-.local-mm-diagram [role=status]{color:var(--dsw-alias-label-secondary)}
-.local-mm-diagram [role=alert]{color:var(--dsw-alias-state-error-primary)}
-.local-mm-measure{position:absolute;visibility:hidden;pointer-events:none;inset-inline-start:0;top:0;width:100%;overflow:hidden}
-.local-mm-button{font:inherit;font-size:12px;line-height:20px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;padding:4px 10px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);cursor:pointer}
-.local-mm-button:hover{background:var(--dsw-alias-bg-layer-2)}
-.local-mm-button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
-.local-mm-button:disabled{opacity:.45;cursor:default}
-.local-mm-image-button{display:block;width:100%;border:0;background:transparent;padding:0;cursor:zoom-in}
-.local-mm-diagram-toolbar{display:flex;justify-content:flex-end;margin-bottom:8px}
-/* The native dialog enters the top layer while staying inside our React tree. */
-.local-mm-zoom-dialog{position:fixed;inset:var(--dsh-frame-overlay-top,20px) 0 20px;box-sizing:border-box;width:calc(100% - 40px);height:calc(100dvh - var(--dsh-frame-overlay-top,20px) - 20px);max-width:1800px;max-height:none;margin:0 auto;padding:0;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);font-family:var(--dsw-font-family,inherit);line-height:1.6;overflow:hidden}
-.local-mm-zoom-dialog,.local-mm-zoom-dialog *{-webkit-app-region:no-drag}
-.local-mm-zoom-dialog::backdrop{background:var(--dsw-alias-bg-overlay);opacity:.8}
-.local-mm-zoom-layout{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0}
-.local-mm-zoom-toolbar{position:relative;z-index:1;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex:none}
-.local-mm-zoom-title{font-size:14px;margin-right:auto}
-.local-mm-zoom-percent{font-size:12px;min-width:44px;text-align:center;font-variant-numeric:tabular-nums}
-.local-mm-zoom-viewport{overflow:auto;flex:1;min-height:0;overscroll-behavior:contain;background:var(--dsw-alias-bg-base)}
-.local-mm-zoom-surface{box-sizing:content-box;min-width:100%;min-height:100%;display:flex}
-.local-mm-zoom-dialog .local-mm-zoom-image{display:block;flex:none;max-width:none;max-height:none;object-fit:contain;margin:auto;user-select:none}
-.local-mm-zoom-hint{padding:6px 12px;font-size:12px;color:var(--dsw-alias-label-secondary);border-top:1px solid var(--dsw-alias-border-l1)}
-`;
 const diagnostics = new Map();
 const zoomDiagnostics = new Map();
 let serial = 0;
@@ -101,18 +88,30 @@ const diagramRenderer = createDiagramRenderer({
   createImageUrl: svg => URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })),
   revokeImageUrl: url => URL.revokeObjectURL(url),
 });
-function ZoomPreview({ url, t, id, onClose }) {
+function ZoomPreview({ url, t, id, onClose, onImageError, description }) {
   const dialog = useRef(null);
   const closeButton = useRef(null);
   const viewport = useRef(null);
   const image = useRef(null);
+  const percentButton = useRef(null);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [size, setSize] = useState(null);
   const [bounds, setBounds] = useState({ width: 1, height: 1 });
   const [fitRevision, setFitRevision] = useState(0);
   const [preference, setPreference] = useState(null);
   const fit = fitZoom(size, bounds);
   const scale = preference ?? fit;
-  const zoom = value => setPreference(clampZoom(value));
+  const percent = zoomPercent(scale);
+  const zoom = value => {
+    setOptionsOpen(false);
+    setPreference(clampZoom(value));
+  };
+  function chooseScale(value) {
+    setPreference(value);
+    if (value === null) setFitRevision(revision => revision + 1);
+    setOptionsOpen(false);
+    percentButton.current?.focus({ preventScroll: true });
+  }
   const latest = useRef({ scale, zoom });
   latest.current = { scale, zoom };
   useEffect(() => {
@@ -136,7 +135,8 @@ function ZoomPreview({ url, t, id, onClose }) {
       event.preventDefault();
       event.stopPropagation();
       const factor = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? node.clientHeight : 1;
-      latest.current.zoom(latest.current.scale * Math.exp(-Math.max(-80, Math.min(80, event.deltaY * factor)) * .01));
+      const next = wheelZoom(latest.current.scale, event.deltaY * factor);
+      if (next !== latest.current.scale) latest.current.zoom(next);
     };
     node.addEventListener('wheel', wheel, { passive: false });
     return () => { observer.disconnect(); node.removeEventListener('wheel', wheel); };
@@ -159,29 +159,59 @@ function ZoomPreview({ url, t, id, onClose }) {
     node.style.setProperty('max-height', 'none', 'important');
     if (preference === null) { viewport.current.scrollLeft = 0; viewport.current.scrollTop = 0; }
   }, [size, scale, preference, fitRevision]);
-  // Native modality supplies focus containment without writing outside this component.
+  // The empty parts of the viewport are the mask; ignore drags from the image.
+  const maskPress = useRef(false);
+  function isMask(target) {
+    return target === dialog.current || target === viewport.current || target === image.current?.parentElement;
+  }
   return <dialog ref={dialog} className="local-mm-zoom-dialog" data-window-drag-exclude="" aria-label={t('enlarge')}
     onCancel={event => { event.preventDefault(); onClose(); }}
-    onClose={onClose}
-    onClick={event => { event.stopPropagation(); if (event.target === dialog.current) { const box = dialog.current.getBoundingClientRect(); if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) onClose(); } }}>
-    <div className="local-mm-zoom-layout">
-      <div className="local-mm-zoom-toolbar" role="toolbar" aria-label={t('enlarge')}>
-        <strong className="local-mm-zoom-title">{t('diagram')}</strong>
-        <button type="button" className="local-mm-button" onClick={() => zoom(scale / 1.25)} disabled={scale <= .1} aria-label={t('zoomOut')}>−</button>
-        <output className="local-mm-zoom-percent" aria-live="polite">{preference === null ? `${t('fit')} · ` : ''}{Math.round(scale * 100)}%</output>
-        <button type="button" className="local-mm-button" onClick={() => zoom(scale * 1.25)} disabled={scale >= 8} aria-label={t('zoomIn')}>＋</button>
-        <button type="button" className="local-mm-button" aria-pressed={preference === null} onClick={() => { setPreference(null); setFitRevision(value => value + 1); }}>{t('fit')}</button>
-        <button type="button" className="local-mm-button" onClick={() => setPreference(1)}>{t('actual')}</button>
-        <button ref={closeButton} type="button" className="local-mm-button" onClick={onClose}>{t('close')} ×</button>
+    onKeyDown={event => {
+      if (event.key !== 'Escape' || !optionsOpen) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOptionsOpen(false);
+      percentButton.current?.focus({ preventScroll: true });
+    }}
+    onPointerDown={event => { maskPress.current = isMask(event.target); }}
+    onClick={event => {
+      event.stopPropagation();
+      if (maskPress.current && isMask(event.target)) onClose();
+      maskPress.current = false;
+    }}>
+    <div ref={viewport} className="local-mm-zoom-viewport" role="region" tabIndex={0} aria-label={t('diagram')}>
+      <div className="local-mm-zoom-surface">
+        <img ref={image} src={url} className="local-mm-zoom-image" alt={description} draggable={false}
+          style={size ? {} : { visibility: 'hidden' }} onError={onImageError}
+          onLoad={event => {
+            const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
+            if (!width || !height) onImageError();
+            else setSize({ width, height });
+          }} />
       </div>
-      <div ref={viewport} className="local-mm-zoom-viewport" tabIndex={0} aria-label={t('diagram')}>
-        <div className="local-mm-zoom-surface">
-          <img ref={image} src={url} className="local-mm-zoom-image" alt={t('diagram')} draggable={false}
-            style={size ? {} : { visibility: 'hidden' }} onError={onClose}
-            onLoad={event => { const node = event.currentTarget; if (node.naturalWidth && node.naturalHeight) setSize({ width: node.naturalWidth, height: node.naturalHeight }); }} />
-        </div>
+    </div>
+    <button ref={closeButton} type="button" className="local-mm-button local-mm-zoom-close" onClick={onClose}
+      aria-label={t('close')} data-tip={t('close')}><Icon name="close" size={16} /></button>
+    <div className="local-mm-zoom-tools" role="group" aria-label={t('zoom')}>
+      <button type="button" className="local-mm-button" onClick={() => zoom(scale / 1.25)} disabled={scale <= .1}
+        aria-label={t('zoomOut')} data-tip={t('zoomOut')}><Icon name="minus" /></button>
+      <div onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOptionsOpen(false); }}>
+        <button ref={percentButton} type="button" className="local-mm-button local-mm-zoom-percent"
+          aria-expanded={optionsOpen} aria-label={`${t('zoom')} ${percent}${preference === null ? ` · ${t('fit')}` : ''}`}
+          onClick={() => setOptionsOpen(open => !open)}>
+          <span aria-live="polite">{percent}</span><Icon name="chevron" size={12} />
+        </button>
+        {optionsOpen && <div className="local-mm-zoom-options" role="group" aria-label={t('zoom')}>
+          <button type="button" className="local-mm-button" onClick={() => chooseScale(null)} aria-pressed={preference === null}>
+            {t('fit')}{preference === null && <Icon name="check" />}
+          </button>
+          <button type="button" className="local-mm-button" onClick={() => chooseScale(1)} aria-pressed={preference === 1}>
+            {t('actual')}{preference === 1 && <Icon name="check" />}
+          </button>
+        </div>}
       </div>
-      <div className="local-mm-zoom-hint">{t('zoomHint')}</div>
+      <button type="button" className="local-mm-button" onClick={() => zoom(scale * 1.25)} disabled={scale >= 8}
+        aria-label={t('zoomIn')} data-tip={t('zoomIn')}><Icon name="plus" /></button>
     </div>
   </dialog>;
 }
@@ -189,6 +219,8 @@ function MermaidDiagram({ source, palette, t, id, fallback }) {
   const container = useRef(null);
   const [session, setSession] = useState(null);
   const [enlarged, setEnlarged] = useState(false);
+  const [showSource, setShowSource] = useState(false);
+  useEffect(() => { setShowSource(false); }, [source]);
   // Create inside the effect so Strict Mode's cleanup/setup gets a fresh owner.
   useEffect(() => {
     const owner = createDiagramSession({ renderer: diagramRenderer });
@@ -212,15 +244,37 @@ function MermaidDiagram({ source, palette, t, id, fallback }) {
     return () => diagnostics.delete(id);
   }, [current, id, source]);
   const error = current?.status === 'error';
-  return <figure className="local-mm-diagram" data-mermaid-state={error ? 'error' : current?.url ? 'ready' : 'loading'} aria-label={t('diagram')}>
+  const ready = !!current?.url;
+  const preview = ready && !showSource;
+  const title = ready && source.match(/^[ \t]*(?:accTitle|title)[ \t]*:[ \t]*([^\r\n]{1,160})/im)?.[1]?.trim();
+  const description = title ? `${t('diagram')} · ${title}` : t('diagram');
+  const failImage = () => session.failImage(current.url);
+  const messageKey = current?.reason === 'too-large' ? 'tooLarge'
+    : current?.reason === 'image-load' ? 'imageError' : error ? 'error' : 'loading';
+  return <figure className="local-mm-diagram" data-mermaid-state={error ? 'error' : ready ? 'ready' : 'loading'}
+    data-view={preview ? 'preview' : 'source'} aria-label={t('diagram')}>
     <div ref={container} className="local-mm-measure" aria-hidden="true" />
-    {current?.url ? <>
-      <div className="local-mm-diagram-toolbar"><button type="button" className="local-mm-button" onClick={() => setEnlarged(true)}>{t('enlarge')} ⤢</button></div>
-      <button type="button" className="local-mm-image-button" onClick={() => setEnlarged(true)} aria-label={t('enlarge')}><img src={current.url} alt={t('diagram')} onError={() => session.failImage(current.url)} /></button>
-      {enlarged ? <ZoomPreview key={current.url} url={current.url} t={t} id={id} onClose={() => setEnlarged(false)} /> : null}
-    </> : <div role={error ? 'alert' : 'status'}>{t(current?.reason === 'too-large' ? 'tooLarge' : error ? 'error' : 'loading')}</div>}
-    {current?.message ? <pre role="note">{current.message}</pre> : null}
-    {current?.url ? <details><summary>{t('source')}</summary>{fallback}</details> : fallback}
+    {ready ? <div className="local-mm-header">
+      {preview && <span className="local-mm-language">mermaid</span>}
+      <div className="local-mm-actions">
+        {/* Keep the actual button mounted so keyboard focus survives both transitions. */}
+        <button type="button" className={preview ? 'local-mm-button' : 'local-mm-button local-mm-back'}
+          aria-label={t(preview ? 'source' : 'back')} data-tip={preview ? t('source') : undefined}
+          onClick={() => setShowSource(value => !value)}>
+          <Icon name={preview ? 'source' : 'back'} />{!preview && t('back')}
+        </button>
+        {preview && <button type="button" className="local-mm-button" aria-label={t('enlarge')} data-tip={t('enlarge')}
+          onClick={() => setEnlarged(true)}><Icon name="expand" /></button>}
+      </div>
+    </div> : <div className="local-mm-note" role={error ? 'alert' : 'status'}>{t(messageKey)}</div>}
+    {current?.message && <details className="local-mm-note">
+      <summary>{t('details')}</summary><div className="local-mm-diagnostic">{current.message}</div>
+    </details>}
+    {preview ? <button type="button" className="local-mm-image-button" onClick={() => setEnlarged(true)} aria-label={`${t('enlarge')} · ${description}`}>
+      <img src={current.url} alt={description} onError={failImage} />
+    </button> : fallback}
+    {preview && enlarged && <ZoomPreview key={current.url} url={current.url} t={t} id={id} description={description}
+      onImageError={failImage} onClose={() => setEnlarged(false)} />}
   </figure>;
 }
 /** Scope the mounted UI to the fence selected by Chat, never to document DOM. */

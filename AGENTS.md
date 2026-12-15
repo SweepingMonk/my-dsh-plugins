@@ -9,6 +9,7 @@
 ### 阶段 1 · 明确需求与不确定点
 
 - 先读目标实现、已有测试、manifest 与工作区差异；保留与当前任务无关的改动。
+- 涉及 Client 界面时先读 [插件 UI 规范](<docs/ui-guidelines.md>)。以目标版本 DSH 的同类原生界面为设计基准，不以仓库已有插件为样板；方案中注明官方参照、差异原因和适用的 UI 验收项。
 - 复述要解决的问题，列出不确定点：与描述冲突之处、存在多种合理行为的地方、涉及接口、兼容、数据或权限的部分。
 - 会改变外部行为或实现路径的不确定点必须先问，不能假设后直接实现；细小的、可回退的选择可先声明假设继续，但须写进方案。
 - 明确本次不做什么，不顺手扩大范围。
@@ -30,8 +31,8 @@
 ## 环境事实
 
 - 根目录没有 `package.json`、统一 test/CI 或工作区配置；不要在根目录跑 `npm test`，命令都在各插件目录内。
-- 两个插件互相独立：`markdown-mermaid` 是 Client 插件，源码在 `src/`；`web-search-exa` 是 Node 插件，`index.js` 即源码。
-- 依赖默认已就绪，不自行触发安装；`docs/` 只放方法论与报告模板，不存放代码。
+- 各插件互相独立：`markdown-mermaid` 和 `markdown-svg` 是 Client 插件，源码在各自的 `src/`；`web-search-exa` 是 Node 插件，`index.js` 即源码。
+- 依赖默认已就绪，不自行触发安装；`docs/` 只放开发规范、方法论与报告模板，不存放代码。
 
 ## 工作目录与命令
 
@@ -40,15 +41,16 @@
 | 插件 | 工作目录 | 构建 | 测试 |
 | --- | --- | --- | --- |
 | Chat Mermaid | `markdown-mermaid/` | `node build.mjs` 生成 `client.js` | `node --check client.js`；`node --test --test-timeout=5000 test/*.test.mjs` |
+| Chat SVG | `markdown-svg/` | `node build.mjs` 生成 `client.js` | `node --check client.js`；`node --test --test-timeout=5000 test/*.test.mjs` |
 | Exa web search | `web-search-exa/` | 无构建步骤 | `node --check index.js`，仅语法检查，尚无行为测试 |
 
 markdown-mermaid 另有 `npm run test:coverage`，参数见其 manifest；覆盖率只覆盖 `src/` 的核心模块。
 
 ## 易踩的坑
 
-- `markdown-mermaid/client.js` 是 esbuild 产物且已入库：改 `src/` 后必须重新构建，不要手改产物。产物 smoke test 读的是已生成的 `client.js`，源码变化时先构建再测试。
+- `markdown-mermaid/client.js` 和 `markdown-svg/client.js` 是 esbuild 产物且已入库：改 `src/` 后必须重新构建，不要手改产物。产物 smoke test 读的是已生成的 `client.js`，源码变化时先构建再测试。
 - `web-search-exa` 的 patch 覆盖宿主 `web` 行固定 provider：只禁用或卸载插件会把该行留在 `exa-search` / `exa-fetch` 上并报 `WEB_PROVIDER_CONFIGURED_MISSING`，回滚须连同该行一起还原。
-- 测试只覆盖插件自身逻辑。宿主传参、生命周期与接入仍需单独验证；Chat Mermaid 仅作用于 Chat 流，不涉及右侧文档预览。
+- 测试只覆盖插件自身逻辑。宿主传参、生命周期与接入仍需单独验证；Chat Mermaid 和 Chat SVG 仅作用于 Chat 流，不涉及右侧文档预览。
 - 语法检查通过不等于功能正确，安装成功也不等于 UI 生效。接口基线以各插件 README 记录的 DSH 版本为准，升级后重新核对。
 
 ## 实现与测试
