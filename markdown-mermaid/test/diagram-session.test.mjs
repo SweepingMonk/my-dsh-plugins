@@ -19,22 +19,14 @@ function input(overrides = {}) {
   return {
     code: 'graph TD; A-->B',
     streaming: false,
-    theme: { dark: false, revision: 1 },
-    fontFamily: 'sans-serif',
-    // Identity only: deliberately no browser/DOM capabilities.
-    container: Object.freeze({ name: 'opaque-container' }),
+    environmentKey: 'default',
     ...overrides,
   };
 }
 
-function ready(url) {
-  const lease = {
-    status: 'ready',
-    url,
-    releases: 0,
-    release() { lease.releases += 1; },
-  };
-  return lease;
+function ready(value) {
+  const artifact = { value, releases: 0, release() { this.releases += 1; } };
+  return { status: 'ready', artifact, get releases() { return artifact.releases; } };
 }
 
 function controlledSession(t) {
@@ -62,30 +54,34 @@ function controlledSession(t) {
   return { session, calls };
 }
 
-test('source policy and input equality use rendering values and opaque container identity', () => {
-  assert.equal(shouldShowSource(input({ streaming: true })), true);
+function streamClock(t) {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  t.mock.method(performance, 'now', () => Date.now());
+  return t.mock.timers;
+}
+
+test('source policy and input equality use code, streaming and opaque environment identity', () => {
+  assert.equal(shouldShowSource(input({ streaming: true })), false);
+  assert.equal(shouldShowSource(input({ streaming: true, code: ' '.repeat(3) })), true);
   assert.equal(shouldShowSource(input({ code: ' \n\t' })), true);
   assert.equal(shouldShowSource(input()), false);
   const original = input();
   assert.equal(sameDiagramInput(null, original), false);
   assert.equal(sameDiagramInput(original, null), false);
-  assert.equal(sameDiagramInput(original, { ...original, theme: { ...original.theme } }), true);
+  assert.equal(sameDiagramInput(original, { ...original }), true);
   for (const change of [
     { code: `${original.code}\n` },
     { streaming: true },
-    { theme: { dark: true, revision: 1 } },
-    { theme: { dark: false, revision: 2 } },
-    { fontFamily: 'serif' },
-    { container: { ...original.container } },
+    { environmentKey: Symbol('other') },
   ]) {
     assert.equal(sameDiagramInput(original, { ...original, ...change }), false);
   }
 });
 
-test('streaming and empty input never submit; ending a nonempty stream submits once', async t => {
+test('empty inputs stay native; the first nonempty chunk submits immediately and survives finalization', async t => {
   const { session, calls } = controlledSession(t);
   assert.deepEqual(session.getSnapshot(), { status: 'source', input: null });
-  for (const next of [input({ streaming: true }), input({ code: '' }), input({ code: ' \n\t' })]) {
+  for (const next of [input({ streaming: true, code: ' ' }), input({ code: '' }), input({ code: ' \n\t' })]) {
     const completion = session.update(next);
     assert.ok(completion instanceof Promise);
     await completion;
@@ -94,15 +90,271 @@ test('streaming and empty input never submit; ending a nonempty stream submits o
     assert.equal(calls.length, 0);
   }
   const streamed = input({ streaming: true });
-  await session.update(streamed);
+  const first = session.update(streamed);
+  assert.equal(calls.length, 1);
+  assert.equal(session.getSnapshot().status, 'source');
   const final = { ...streamed, streaming: false };
   const completion = session.update(final);
+  assert.strictEqual(completion, first);
   assert.equal(calls.length, 1);
   assert.equal(session.getSnapshot().status, 'loading');
   calls[0].resolve(ready('image:finished'));
   await completion;
   assert.equal(session.getSnapshot().status, 'ready');
-  assert.equal(session.getSnapshot().url, 'image:finished');
+  assert.equal(session.getSnapshot().artifact.value, 'image:finished');
+});
+
+test('continuous updates use 300ms leading/trailing throttle, not debounce or polling', async t => {
+  const clock = streamClock(t);
+  const { session, calls } = controlledSession(t);
+  const a = input({ streaming: true });
+  const first = session.update(a);
+  calls[0].resolve({ status: 'error', error: new Error('partial') });
+  await first;
+  assert.equal(session.getSnapshot().status, 'source');
+  clock.tick(50);
+  const skipped = session.update({ ...a, code: a.code + '; B' });
+  clock.tick(249);
+  const b = { ...a, code: a.code + '; B-->C' };
+  const latest = session.update(b);
+  await skipped;
+  assert.equal(calls.length, 1);
+  clock.tick(1);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].request.code, b.code);
+  const lease = ready('image:early');
+  calls[1].resolve(lease);
+  await latest;
+  assert.strictEqual(session.getSnapshot().artifact, lease.artifact);
+  assert.equal(session.getSnapshot().input.streaming, true);
+  clock.tick(3000);
+  await session.update({ ...b });
+  await session.update({ ...b, streaming: false });
+  assert.equal(calls.length, 2);
+  assert.strictEqual(session.getSnapshot().artifact, lease.artifact);
+  assert.equal(session.getSnapshot().input.streaming, false);
+  assert.equal(lease.releases, 0);
+});
+
+test('a slow successful prefix is displayed; only the latest append waits behind it', async t => {
+  const clock = streamClock(t);
+  const { session, calls } = controlledSession(t);
+  const a = input({ streaming: true });
+  const first = session.update(a);
+  const middle = session.update({ ...a, code: a.code + '; B--' });
+  clock.tick(900);
+  const b = { ...a, code: a.code + '; B-->C' };
+  const last = session.update(b);
+  await middle;
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].cancellations, 0);
+  const prefix = ready('image:prefix');
+  calls[0].resolve(prefix);
+  await first;
+  assert.strictEqual(session.getSnapshot().artifact, prefix.artifact);
+  assert.equal(session.getSnapshot().input.code, b.code);
+  assert.equal(session.getSnapshot().renderedCode, a.code);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].request.code, b.code);
+  calls[1].resolve(ready('image:latest'));
+  await last;
+  assert.equal(session.getSnapshot().artifact.value, 'image:latest');
+  assert.equal(prefix.releases, 1);
+});
+
+test('partial errors preserve the last image, but a failed final version shows its own source and error', async t => {
+  const clock = streamClock(t);
+  const { session, calls } = controlledSession(t);
+  const a = input({ streaming: true });
+  const first = session.update(a);
+  const prefix = ready('image:prefix');
+  calls[0].resolve(prefix);
+  await first;
+  const b = { ...a, code: a.code + '; B-->' };
+  const partial = session.update(b);
+  assert.strictEqual(session.getSnapshot().artifact, prefix.artifact);
+  clock.tick(300);
+  calls[1].resolve({ status: 'error', error: new Error('partial') });
+  await partial;
+  assert.strictEqual(session.getSnapshot().artifact, prefix.artifact);
+  assert.equal(session.getSnapshot().message, undefined);
+  assert.equal(prefix.releases, 0);
+  const final = session.update({ ...b, streaming: false });
+  assert.equal(calls.length, 3);
+  calls[2].resolve({ status: 'error', error: new Error('invalid') });
+  await final;
+  assert.equal(session.getSnapshot().input.code, b.code);
+  assert.equal(session.getSnapshot().message, 'invalid');
+  assert.equal(session.getSnapshot().status, 'error');
+  assert.equal(prefix.releases, 1);
+});
+
+test('settlement flushes throttled work immediately and cancels the trailing timer', async t => {
+  const clock = streamClock(t);
+  const { session, calls } = controlledSession(t);
+  const a = input({ streaming: true });
+  const first = session.update(a);
+  calls[0].resolve(ready('image:a'));
+  await first;
+  const b = { ...a, code: a.code + '; B-->C' };
+  const delayed = session.update(b);
+  clock.tick(10);
+  const final = session.update({ ...b, streaming: false });
+  await delayed;
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].request.code, b.code);
+  assert.equal(calls[1].request.streaming, false);
+  calls[1].resolve(ready('image:b'));
+  await final;
+  clock.tick(600);
+  assert.equal(calls.length, 2);
+  assert.equal(session.getSnapshot().artifact.value, 'image:b');
+});
+
+test('settling a newer version invalidates in-flight prefixes, including late successes', async t => {
+  const { session, calls } = controlledSession(t);
+  const a = input({ streaming: true });
+  const first = session.update(a);
+  const b = { ...a, code: a.code + '; B-->C' };
+  const queued = session.update(b);
+  const final = session.update({ ...b, streaming: false });
+  await queued;
+  assert.equal(calls[0].cancellations, 1);
+  assert.equal(calls.length, 2);
+  calls[1].resolve(ready('image:b'));
+  await final;
+  const late = ready('image:a');
+  calls[0].resolve(late);
+  await first;
+  assert.equal(late.releases, 1);
+  assert.equal(session.getSnapshot().artifact.value, 'image:b');
+});
+
+test('replacement, theme change, oversize and disposal retire the old preview and pending timer', async t => {
+  const clock = streamClock(t);
+  for (const change of [{ code: 'graph LR; X-->Y' }, { environmentKey: 'dark' },
+    { code: 'x'.repeat(50001) }, null]) {
+    const { session, calls } = controlledSession(t);
+    const a = input({ streaming: true });
+    const first = session.update(a);
+    const lease = ready('image:old');
+    calls[0].resolve(lease);
+    await first;
+    const delayed = session.update({ ...a, code: a.code + '; B' });
+    if (change === null) session.dispose();
+    else {
+      const replaced = session.update({ ...a, ...change });
+      assert.equal(session.getSnapshot().status, 'source');
+      if (change.code?.length > MAX_DIAGRAM_CHARACTERS) assert.equal(calls.length, 1);
+      else {
+        assert.equal(calls.length, 2);
+        calls[1].resolve(ready('image:replacement'));
+      }
+      await replaced;
+    }
+    await delayed;
+    assert.equal(lease.releases, 1);
+    const count = calls.length;
+    clock.tick(600);
+    assert.equal(calls.length, count);
+  }
+});
+
+test('a failed prefix image cannot cancel newer work or leak a streaming error', async t => {
+  const clock = streamClock(t);
+  const { session, calls } = controlledSession(t);
+  const a = input({ streaming: true });
+  const first = session.update(a);
+  const lease = ready('image:failed');
+  calls[0].resolve(lease);
+  await first;
+  const next = session.update({ ...a, code: a.code + '; B-->C' });
+  clock.tick(300);
+  session.failDisplay(lease.artifact);
+  assert.equal(session.getSnapshot().status, 'source');
+  assert.equal(lease.releases, 1);
+  assert.equal(calls[1].cancellations, 0);
+  calls[1].resolve(ready('image:recovered'));
+  await next;
+  assert.equal(session.getSnapshot().artifact.value, 'image:recovered');
+});
+
+test('swap only prepared artifacts; cancellation releases a decoding candidate exactly once', async t => {
+  const clock = streamClock(t);
+  for (const outcome of ['success', 'failure', 'dispose', 'final-error']) {
+    const decoding = deferred();
+    const started = deferred();
+    const released = [];
+    const renderer = createDiagramRenderer({
+      renderSvg: ({ code }) => code,
+      createImageUrl: svg => `image:${svg}`,
+      revokeImageUrl: url => released.push(url),
+      decodeImage(url) {
+        if (url === 'image:a') return Promise.resolve();
+        started.resolve(url);
+        return decoding.promise;
+      },
+    });
+    const session = createDiagramSession({ renderer });
+    const a = input({ code: 'a', streaming: true });
+    await session.update(a);
+    const b = { ...a, code: 'ab' };
+    const second = session.update(b);
+    clock.tick(300);
+    assert.equal(await started.promise, 'image:ab');
+    assert.equal(session.getSnapshot().artifact.value, 'image:a');
+    assert.deepEqual(released, []);
+    if (outcome === 'dispose') {
+      session.dispose();
+      assert.deepEqual(released, ['image:ab', 'image:a']);
+      await second;
+    }
+    if (outcome === 'final-error') {
+      assert.strictEqual(session.update({ ...b, streaming: false }), second);
+    }
+    if (outcome === 'failure' || outcome === 'final-error') decoding.reject(new Error('decode'));
+    else decoding.resolve();
+    await second;
+    const state = session.getSnapshot();
+    if (outcome === 'success') {
+      assert.equal(state.artifact.value, 'image:ab');
+      assert.deepEqual(released, ['image:a']);
+    } else if (outcome === 'failure') {
+      assert.equal(state.artifact.value, 'image:a');
+      assert.deepEqual(released, ['image:ab']);
+    } else if (outcome === 'dispose') assert.equal(state.status, 'disposed');
+    else assert.equal(state.reason, 'display');
+    session.dispose();
+    assert.deepEqual(released.sort(), ['image:a', 'image:ab']);
+  }
+});
+
+test('two streaming fences keep independent deadlines and images on a shared serial renderer', async t => {
+  const clock = streamClock(t);
+  const rendered = [];
+  const renderer = createDiagramRenderer({
+    async renderSvg({ code }) { rendered.push(code); return code; },
+    createImageUrl: svg => `image:${svg}`,
+    revokeImageUrl() {},
+  });
+  const a = createDiagramSession({ renderer });
+  const b = createDiagramSession({ renderer });
+  t.after(() => { a.dispose(); b.dispose(); });
+  const inputA = input({ code: 'A', streaming: true });
+  const inputB = input({ code: 'B', streaming: true });
+  await a.update(inputA);
+  clock.tick(100);
+  await b.update(inputB);
+  const nextA = a.update({ ...inputA, code: 'A1' });
+  const nextB = b.update({ ...inputB, code: 'B1' });
+  clock.tick(200);
+  await nextA;
+  assert.deepEqual(rendered, ['A', 'B', 'A1']);
+  assert.equal(b.getSnapshot().artifact.value, 'image:B');
+  clock.tick(100);
+  await nextB;
+  assert.equal(b.getSnapshot().artifact.value, 'image:B1');
+  assert.equal(a.getSnapshot().artifact.value, 'image:A1');
 });
 
 test('equivalent input deduplicates both an in-flight task and its ready state', async t => {
@@ -110,20 +362,20 @@ test('equivalent input deduplicates both an in-flight task and its ready state',
   const next = input();
   const completion = session.update(next);
   const loading = session.getSnapshot();
-  assert.strictEqual(session.update({ ...next, theme: { ...next.theme } }), completion);
+  assert.strictEqual(session.update({ ...next }), completion);
   assert.strictEqual(session.getSnapshot(), loading);
   assert.equal(calls.length, 1);
   const lease = ready('image:deduplicated');
   calls[0].resolve(lease);
   await completion;
   const snapshot = session.getSnapshot();
-  assert.strictEqual(session.update({ ...next, theme: { ...next.theme } }), completion);
+  assert.strictEqual(session.update({ ...next }), completion);
   assert.strictEqual(session.getSnapshot(), snapshot);
   assert.equal(calls.length, 1);
   assert.equal(lease.releases, 0);
 });
 
-test('source, theme darkness/revision, font and container changes each render a new input', async t => {
+test('source or environment identity changes retire the previous artifact', async t => {
   const { session, calls } = controlledSession(t);
   let next = input();
   const revisions = [
@@ -132,10 +384,8 @@ test('source, theme darkness/revision, font and container changes each render a 
   ];
   next = revisions.at(-1);
   for (const change of [
-    { theme: { dark: true, revision: 1 } },
-    { theme: { dark: true, revision: 2 } },
-    { fontFamily: 'monospace' },
-    { container: Object.freeze({ name: 'new-opaque-container' }) },
+    { environmentKey: Symbol('render') },
+    { environmentKey: Symbol('render') },
   ]) {
     next = { ...next, ...change };
     revisions.push(next);
@@ -145,13 +395,13 @@ test('source, theme darkness/revision, font and container changes each render a 
     const completion = session.update(revision);
     assert.equal(calls.length, index + 1);
     assert.deepEqual(calls[index].request, revision);
-    assert.strictEqual(calls[index].request.container, revision.container);
+    assert.strictEqual(calls[index].request.environmentKey, revision.environmentKey);
     assert.equal(session.getSnapshot().status, 'loading');
     if (previousLease) assert.equal(previousLease.releases, 1);
     const lease = ready(`image:revision-${index}`);
     calls[index].resolve(lease);
     await completion;
-    assert.equal(session.getSnapshot().url, lease.url);
+    assert.strictEqual(session.getSnapshot().artifact, lease.artifact);
     previousLease = lease;
   }
 });
@@ -197,7 +447,7 @@ test('a synchronous subscriber update does not replace the outer completion prom
   assert.equal(session.getSnapshot().input.code, 'nested');
   calls[1].resolve(ready('image:nested'));
   await nested;
-  assert.equal(session.getSnapshot().url, 'image:nested');
+  assert.equal(session.getSnapshot().artifact.value, 'image:nested');
 });
 
 test('late old errors cannot overwrite a newer ready snapshot', async t => {
@@ -219,7 +469,7 @@ test('switching pending work to source cancels it and releases late success with
   session.subscribe(() => { notifications += 1; });
   const next = input();
   const pending = session.update(next);
-  await session.update({ ...next, streaming: true });
+  await session.update({ ...next, code: '', streaming: true });
   assert.equal(calls[0].cancellations, 1);
   const source = session.getSnapshot();
   const count = notifications;
@@ -235,7 +485,7 @@ test('render errors retain complete original source and truncate only messages t
   const { session, calls } = controlledSession(t);
   const code = `  graph TD;\n${'source'.repeat(400)}\n  `;
   for (const [index, error] of [new Error('E'.repeat(1001)), 'S'.repeat(1200), new Error('short')].entries()) {
-    const next = input({ code, theme: { dark: false, revision: index } });
+    const next = input({ code, environmentKey: index });
     const completion = session.update(next);
     calls[index].resolve({ status: 'error', error });
     await completion;
@@ -312,7 +562,7 @@ test('subscribe cleanup stops notifications and snapshots remain stable between 
   const loading = session.getSnapshot();
   assert.ok(Object.isFrozen(loading));
   assert.ok(Object.isFrozen(loading.input));
-  assert.ok(Object.isFrozen(loading.input.theme));
+  assert.deepEqual(loading.input, next);
   assert.strictEqual(session.getSnapshot(), loading);
   assert.deepEqual(statuses, ['loading']);
   stop();
@@ -320,39 +570,40 @@ test('subscribe cleanup stops notifications and snapshots remain stable between 
   calls[0].resolve(ready('image:unsubscribed'));
   await completion;
   assert.equal(session.getSnapshot().status, 'ready');
-  await session.update({ ...next, streaming: true });
+  await session.update({ ...next, code: '' });
   assert.deepEqual(statuses, ['loading']);
 });
 
-test('image failures affect only the current ready URL and release its lease once', async t => {
+test('display failures match by artifact identity even with identical non-string payloads', async t => {
   const { session, calls } = controlledSession(t);
   const next = input();
-  session.failImage('image:unknown');
+  const payload = { width: 10 };
+  session.failDisplay(null);
   const first = session.update(next);
-  session.failImage('image:old');
+  session.failDisplay(null);
   assert.equal(session.getSnapshot().status, 'loading');
-  const old = ready('image:old');
+  const old = ready(payload);
   calls[0].resolve(old);
   await first;
   const second = session.update({ ...next, code: 'new' });
-  const current = ready('image:current');
+  const current = ready(payload);
   calls[1].resolve(current);
   await second;
   let notifications = 0;
   session.subscribe(() => { notifications += 1; });
   const snapshot = session.getSnapshot();
-  session.failImage('image:old');
-  session.failImage('image:unknown');
+  session.failDisplay(old.artifact);
+  session.failDisplay({ value: payload });
   assert.strictEqual(session.getSnapshot(), snapshot);
   assert.equal(notifications, 0);
-  session.failImage('image:current');
+  session.failDisplay(current.artifact);
   assert.equal(session.getSnapshot().status, 'error');
-  assert.equal(session.getSnapshot().reason, 'image-load');
+  assert.equal(session.getSnapshot().reason, 'display');
   assert.equal(session.getSnapshot().message, '');
   assert.equal(session.getSnapshot().input.code, 'new');
   assert.equal(current.releases, 1);
   assert.equal(notifications, 1);
-  session.failImage('image:current');
+  session.failDisplay(current.artifact);
   session.dispose();
   assert.equal(current.releases, 1);
   assert.equal(old.releases, 1);
@@ -371,7 +622,7 @@ test('dispose is terminal, cancels pending work, and late success releases witho
   assert.equal(calls[0].cancellations, 1);
   const stop = session.subscribe(() => { notifications += 100; });
   await session.update(input({ code: 'cannot restart' }));
-  session.failImage('image:late');
+  session.failDisplay(null);
   session.dispose();
   stop();
   const late = ready('image:late');
@@ -383,26 +634,24 @@ test('dispose is terminal, cancels pending work, and late success releases witho
   assert.strictEqual(session.getSnapshot(), disposed);
 });
 
-test('caller theme mutation cannot change retained inputs and is detected by the next update', async t => {
+test('caller input mutation cannot change the retained key or request', async t => {
   const { session, calls } = controlledSession(t);
-  const theme = { dark: false, revision: 7 };
-  const next = input({ theme });
+  const next = input({ environmentKey: 7 });
   const first = session.update(next);
   const retained = session.getSnapshot().input;
-  assert.notStrictEqual(retained.theme, theme);
-  theme.dark = true;
-  theme.revision = 8;
-  assert.deepEqual(retained.theme, { dark: false, revision: 7 });
-  assert.deepEqual(calls[0].request.theme, { dark: false, revision: 7 });
+  assert.notStrictEqual(retained, next);
+  next.environmentKey = 8;
+  assert.equal(retained.environmentKey, 7);
+  assert.equal(calls[0].request.environmentKey, 7);
   calls[0].resolve(ready('image:original-theme'));
   await first;
   assert.strictEqual(session.getSnapshot().input, retained);
   const second = session.update(next);
   assert.equal(calls.length, 2);
-  assert.deepEqual(calls[1].request.theme, { dark: true, revision: 8 });
+  assert.equal(calls[1].request.environmentKey, 8);
   calls[1].resolve(ready('image:changed-theme'));
   await second;
-  assert.deepEqual(retained.theme, { dark: false, revision: 7 });
+  assert.equal(retained.environmentKey, 7);
 });
 
 test('real renderer integration cancels completion early but keeps the engine queue serialized', async t => {
@@ -442,10 +691,10 @@ test('real renderer integration cancels completion early but keeps the engine qu
   assert.deepEqual(created, []);
   engineB.resolve('current-svg');
   await newCompletion;
-  assert.equal(session.getSnapshot().url, 'image:current-svg');
+  assert.equal(session.getSnapshot().artifact.value, 'image:current-svg');
   assert.deepEqual(created, ['current-svg']);
   assert.deepEqual(revoked, []);
-  session.failImage('image:current-svg');
+  session.failDisplay(session.getSnapshot().artifact);
   session.dispose();
   session.dispose();
   assert.deepEqual(revoked, ['image:current-svg']);
@@ -478,7 +727,7 @@ test('real renderer integration surfaces engine errors and recovers with owned i
   await starts[1].promise;
   engines[1].resolve('recovered');
   await recovered;
-  assert.equal(session.getSnapshot().url, 'image:recovered');
+  assert.equal(session.getSnapshot().artifact.value, 'image:recovered');
   const replaced = session.update({ ...next, code: 'another valid source' });
   assert.deepEqual(revoked, ['image:recovered']);
   await starts[2].promise;

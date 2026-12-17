@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createDiagramEnvironment } from '../src/diagram-environment.js';
+import { createDiagramRenderer } from '../src/diagram-renderer.js';
+import { createDiagramSession } from '../src/diagram-session.js';
+
+function fixture(t) {
+  const theme = {
+    active: { colorScheme: 'light', tokens: {} },
+    fontFamilies: { text: 'sans', code: '', terminal: '' },
+    fontSizes: { text: 14, code: 11, terminal: 13 },
+    revision: 1,
+  };
+  const subscriptions = new Set();
+  const environment = createDiagramEnvironment({
+    getSnapshot: () => theme,
+    subscribe(notify) { subscriptions.add(notify); return () => subscriptions.delete(notify); },
+  });
+  t.after(environment.dispose);
+  return {
+    theme, environment, subscriptions,
+    change() {
+      theme.revision++;
+      for (const notify of subscriptions) notify(theme);
+    },
+  };
+}
+
+test('one shared subscription ignores unrelated settings and detaches on disposal', t => {
+  const { environment, change, theme, subscriptions } = fixture(t);
+  const initial = environment.getSnapshot();
+  assert.ok(Object.isFrozen(initial));
+  let count = 0;
+  const stops = Array.from({ length: 100 }, () => environment.subscribe(() => count++));
+  assert.equal(subscriptions.size, 1);
+  theme.fontFamilies.terminal = 'mono';
+  theme.fontFamilies.code = 'code';
+  theme.fontSizes.text++;
+  theme.active = { ...theme.active, tokens: { '--dsw-alias-unrelated': 'blue' } };
+  change();
+  assert.equal(count, 0);
+  assert.strictEqual(environment.getSnapshot(), initial);
+  stops[0]();
+  theme.fontFamilies.text = 'serif';
+  change();
+  assert.equal(count, 99);
+  assert.notStrictEqual(environment.getSnapshot(), initial);
+  assert.equal(initial.revision, 0);
+  environment.dispose();
+  assert.equal(subscriptions.size, 0);
+  change();
+  assert.equal(count, 99);
+});
+
+test('light/dark, color overrides and their removal invalidate even for identical source', t => {
+  const { environment, theme, change } = fixture(t);
+  const snapshots = [];
+  environment.subscribe(() => snapshots.push(environment.getSnapshot()));
+  theme.active.colorScheme = 'dark';
+  change();
+  change();
+  for (const key of ['--dsw-alias-bg-layer-1', '--dsw-alias-label-primary', '--dsw-alias-border-l2']) {
+    theme.active.tokens[key] = 'red';
+    change();
+    delete theme.active.tokens[key];
+    change();
+  }
+  assert.deepEqual(snapshots.map(s => s.revision), [1, 2, 3, 4, 5, 6, 7]);
+  assert.ok(snapshots.every(s => s.dark));
+});
+
+test('environment replacement revokes the old candidate before its decode rejects', async t => {
+  const { environment, theme, change } = fixture(t);
+  const started = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const revoked = [];
+  const renderer = createDiagramRenderer({
+    renderSvg: input => input.environmentKey.revision,
+    createImageUrl: n => `blob:${n}`,
+    revokeImageUrl: url => revoked.push(url),
+    decodeImage(url) {
+      if (url === 'blob:0') {
+        started.resolve();
+        return gate.promise;
+      }
+    },
+  });
+  const session = createDiagramSession({ renderer });
+  const submit = () => session.update({ code: 'a', streaming: true, environmentKey: environment.getSnapshot() });
+  const stop = environment.subscribe(submit);
+  const old = submit();
+  await started.promise;
+  theme.fontFamilies.text = 'mono';
+  change();
+  await old;
+  assert.deepEqual(revoked, ['blob:0']);
+  await submit();
+  gate.reject(new Error('late decode failure'));
+  await gate.promise.catch(() => {});
+  assert.equal(session.getSnapshot().artifact.value, 'blob:1');
+  stop();
+  session.dispose();
+  assert.deepEqual(revoked, ['blob:0', 'blob:1']);
+});

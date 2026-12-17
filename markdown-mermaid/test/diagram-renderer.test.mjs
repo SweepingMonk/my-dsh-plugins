@@ -68,9 +68,9 @@ test('submissions run FIFO with one engine operation and pass requests by identi
     engine.slots[index].completion.resolve(`<svg>${index}</svg>`);
     const lease = await tasks[index].result;
     assert.equal(lease.status, 'ready');
-    assert.equal(lease.url, `blob:diagram-${index + 1}`);
+    assert.equal(lease.artifact.value, `blob:diagram-${index + 1}`);
     assert.equal(isActive(), false, 'adapter is inactive after outcome delivery');
-    lease.release();
+    lease.artifact.release();
   }
 
   assert.equal(engine.maxRunning, 1);
@@ -91,12 +91,58 @@ test('queued cancellation resolves without waiting and skips the engine entirely
   assert.deepEqual(engine.calls, ['first']);
 
   engine.slots[0].completion.resolve('<svg>first</svg>');
-  (await first.result).release();
+  (await first.result).artifact.release();
   await engine.slots[1].started.promise;
   assert.deepEqual(engine.calls, ['first', 'last']);
   engine.slots[1].completion.resolve('<svg>last</svg>');
-  (await last.result).release();
+  (await last.result).artifact.release();
   assert.deepEqual(created, ['<svg>first</svg>', '<svg>last</svg>']);
+});
+
+test('each yield precedes re-selection, including priority changes and cancellation during the pause', async () => {
+  const pauses = Array.from({ length: 3 }, () => ({ entered: deferred(), resume: deferred() }));
+  const calls = [];
+  let yields = 0;
+  const renderer = createDiagramRenderer({
+    renderSvg(request) { calls.push(request); return request; },
+    createImageUrl: svg => svg, revokeImageUrl() {},
+    yieldToMain() {
+      const pause = pauses[yields++];
+      pause.entered.resolve();
+      return pause.resume.promise;
+    },
+  });
+  const ahead = renderer.submit('ahead', 'nearby');
+  const first = renderer.submit('first', 'visible');
+  const behind = renderer.submit('behind', 'visible');
+  const obsolete = renderer.submit('obsolete', 'nearby');
+  await pauses[0].entered.promise;
+  assert.deepEqual(calls, ['first']);
+  assert.equal(first.cancelIfQueued(), false);
+  assert.equal(obsolete.cancelIfQueued(), true);
+  ahead.setPriority('visible');
+  behind.setPriority('nearby');
+  const live = renderer.submit('stream', 'live');
+  pauses[0].resume.resolve();
+  await pauses[1].entered.promise;
+  assert.deepEqual(calls, ['first', 'stream']);
+  pauses[1].resume.resolve();
+  await pauses[2].entered.promise;
+  assert.deepEqual(calls, ['first', 'stream', 'ahead']);
+  pauses[2].resume.resolve();
+  for (const task of [first, live, ahead, behind]) (await task.result).artifact.release();
+  assert.equal((await obsolete.result).status, 'cancelled');
+  assert.deepEqual(calls, ['first', 'stream', 'ahead', 'behind']);
+  assert.equal(yields, 3);
+});
+
+test('a rejected browser yield does not poison the serial queue', async () => {
+  const renderer = createDiagramRenderer({
+    renderSvg: request => request, createImageUrl: svg => svg, revokeImageUrl() {},
+    yieldToMain: () => Promise.reject(new Error('aborted')),
+  });
+  const tasks = ['a', 'b'].map(code => renderer.submit(code));
+  for (const task of tasks) (await task.result).artifact.release();
 });
 
 for (const completion of ['success', 'failure']) {
@@ -122,7 +168,7 @@ for (const completion of ['success', 'failure']) {
     engine.slots[1].completion.resolve('<svg>next</svg>');
     const lease = await next.result;
     assert.equal(lease.status, 'ready');
-    lease.release();
+    lease.artifact.release();
     assert.deepEqual(await old.result, { status: 'cancelled' });
     assert.deepEqual(created, ['<svg>next</svg>']);
     assert.deepEqual(revoked, ['blob:diagram-1']);
@@ -143,7 +189,7 @@ test('cancel after engine resolution but before its continuation never creates a
   await engine.slots[1].started.promise;
   assert.deepEqual(created, []);
   engine.slots[1].completion.resolve('<svg>barrier</svg>');
-  (await barrier.result).release();
+  (await barrier.result).artifact.release();
   assert.deepEqual(revoked, ['blob:diagram-1']);
 });
 
@@ -173,7 +219,7 @@ for (const failure of ['render sync throw', 'render async reject', 'create throw
     assert.equal(await bad.result, outcome, 'cancel cannot rewrite an already delivered error');
     const lease = await good.result;
     assert.equal(lease.status, 'ready');
-    lease.release();
+    lease.artifact.release();
     assert.deepEqual(created, ['good']);
     assert.deepEqual(revoked, ['blob:good']);
   });
@@ -203,10 +249,43 @@ test('ready transfers ownership: later repeated cancel never revokes, release do
   task.cancel();
   assert.equal(await task.result, lease);
   assert.deepEqual(revoked, []);
-  lease.release();
-  lease.release();
+  lease.artifact.release();
+  lease.artifact.release();
   task.cancel();
   assert.deepEqual(revoked, ['blob:diagram-1']);
+});
+
+test('a slow first decode delays ready but not the next engine operation', async () => {
+  const decoding = deferred();
+  const started = deferred();
+  const revoked = [];
+  const renderer = createDiagramRenderer({
+    renderSvg: code => code,
+    createImageUrl: svg => `blob:${svg}`,
+    revokeImageUrl: url => revoked.push(url),
+    decodeImage(url) {
+      if (url === 'blob:a') {
+        started.resolve();
+        return decoding.promise;
+      }
+    },
+  });
+  const first = renderer.submit('a');
+  const second = renderer.submit('b');
+  const order = [];
+  first.result.then(() => order.push('a'));
+  await started.promise;
+  const later = await second.result;
+  assert.equal(later.artifact.value, 'blob:b');
+  assert.deepEqual(order, []);
+  assert.equal(first.cancelIfQueued(), false);
+  decoding.resolve();
+  const earlier = await first.result;
+  assert.equal(earlier.artifact.value, 'blob:a');
+  assert.deepEqual(revoked, []);
+  earlier.artifact.release();
+  later.artifact.release();
+  assert.deepEqual(revoked, ['blob:a', 'blob:b']);
 });
 
 test('each ready lease owns its URL independently of later queued results', async () => {
@@ -221,9 +300,9 @@ test('each ready lease owns its URL independently of later queued results', asyn
   assert.deepEqual(revoked, [], 'starting another render does not revoke existing leases');
   engine.slots[1].completion.resolve('second');
   const secondLease = await second.result;
-  firstLease.release();
+  firstLease.artifact.release();
   assert.deepEqual(revoked, ['blob:diagram-1']);
   second.cancel();
-  secondLease.release();
+  secondLease.artifact.release();
   assert.deepEqual(revoked, ['blob:diagram-1', 'blob:diagram-2']);
 });

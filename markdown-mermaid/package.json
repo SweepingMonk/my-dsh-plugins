@@ -1,6 +1,6 @@
 {
   "name": "@local/markdown-mermaid",
-  "version": "1.2.2",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "description": "Render Mermaid diagrams in DSH chat through the Markdown fence slot",
