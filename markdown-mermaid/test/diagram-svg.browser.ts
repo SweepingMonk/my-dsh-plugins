@@ -80,8 +80,25 @@ test('real Chrome renders and finalizes every example in light and dark', {
                 const fonts = [...new Set([...svg.querySelectorAll('text, tspan')]
                   .filter(element => element.textContent.trim())
                   .map(element => getComputedStyle(element).fontFamily))];
-                const markers = [...svg.querySelectorAll('marker')]
-                  .map(marker => marker.getAttribute('markerUnits'));
+                const markerCount = svg.querySelectorAll('marker, .marker').length;
+                let openFlowArrows = 0;
+                let filledPointArrows = 0;
+                let markerStyles = 0;
+                if (['flowchart-v2', 'flowchart-elk', 'block'].includes(rendered.diagramType)) {
+                  for (const marker of svg.querySelectorAll('g.edgePaths path.marker')) {
+                    const d = marker.getAttribute('d') || '';
+                    if (/^M[^A-Za-z]+L[^A-Za-z]+L[^A-Za-z]+$/.test(d)
+                      && marker.getAttribute('fill') === 'none'
+                      && marker.getAttribute('stroke') !== 'none') openFlowArrows += 1;
+                    if (/^M[^A-Za-z]+L[^A-Za-z]+L[^A-Za-z]+Z$/.test(d)) {
+                      if (marker.getAttribute('fill') === 'none') openFlowArrows += 1;
+                      else filledPointArrows += 1;
+                    }
+                  }
+                  for (const marker of svg.querySelectorAll('g.edgePaths path.marker[fill="none"]')) {
+                    if (getComputedStyle(marker).strokeWidth === '2px') markerStyles += 1;
+                  }
+                }
                 report.results.push({
                   dark, type: rendered.diagramType, index,
                   unchanged: finalized === rendered.svg,
@@ -89,7 +106,8 @@ test('real Chrome renders and finalizes every example in light and dark', {
                     && first.getAttribute('fill') === config.themeVariables.background,
                   intrinsic: Number(svg.getAttribute('width')) === viewBox[2]
                     && Number(svg.getAttribute('height')) === viewBox[3],
-                  fonts, markers,
+                  fonts, markerCount, openFlowArrows, filledPointArrows, markerStyles,
+                  styleElements: svg.querySelectorAll('style').length,
                 });
               } catch (error) {
                 report.errors.push({ dark, index, message: String(error?.stack || error) });
@@ -111,7 +129,7 @@ test('real Chrome renders and finalizes every example in light and dark', {
     const mermaidPath = join(packageDir, 'node_modules/mermaid/dist/mermaid.min.js');
     await writeFile(runnerPath, bundled.outputFiles[0].text);
     const html = `<!doctype html>
-      <html><body><div id="out"></div><pre id="report"></pre>
+      <html><head><meta charset="utf-8"></head><body><div id="out"></div><pre id="report"></pre>
       <script src="${pathToFileURL(mermaidPath).href}"></script>
       <script src="${pathToFileURL(runnerPath).href}"></script></body></html>`;
     const pagePath = join(temporaryDirectory, 'page.html');
@@ -133,7 +151,11 @@ test('real Chrome renders and finalizes every example in light and dark', {
       hasCanvas: boolean;
       intrinsic: boolean;
       fonts: string[];
-      markers: (string | null)[];
+      markerCount: number;
+      openFlowArrows: number;
+      filledPointArrows: number;
+      markerStyles: number;
+      styleElements: number;
     }
     const report = JSON.parse(decodeHtml(match[1])) as {
       results: SvgReportResult[];
@@ -146,11 +168,17 @@ test('real Chrome renders and finalizes every example in light and dark', {
     assert.deepEqual(failed, []);
     assert.ok(report.results.every(result => result.fonts.every(font => font.includes('PingFang SC'))));
 
-    const markers = report.results.flatMap(result => result.markers);
-    assert.ok(markers.length > 0);
-    assert.deepEqual(markers.filter(units => units !== 'userSpaceOnUse'), []);
+    assert.ok(report.results.every(result => result.styleElements === 0));
+    assert.ok(report.results.some(result => result.markerCount > 0));
+    const flows = report.results.filter(result =>
+      ['flowchart-v2', 'flowchart-elk', 'block'].includes(result.type));
+    assert.ok(flows.length > 0 && flows.some(result => result.openFlowArrows > 0));
+    assert.ok(flows.every(result => result.filledPointArrows === 0));
+    assert.ok(flows.every(result => result.openFlowArrows === 0 || result.markerStyles > 0));
     assert.equal(new Set(report.results.map(result => result.type)).size, 23);
-    t.diagnostic(`${samples.length * 2} renders, ${markers.length} markers, ${report.results.length} canvases`);
+    t.diagnostic(`${samples.length * 2} renders, ${report.results.reduce((sum, r) => sum + r.markerCount, 0)} markers, `
+      + `${report.results.reduce((sum, r) => sum + r.openFlowArrows, 0)} open arrows, `
+      + `${report.results.length} canvases`);
   } finally {
     await rm(temporaryDirectory, { recursive: true, force: true });
   }

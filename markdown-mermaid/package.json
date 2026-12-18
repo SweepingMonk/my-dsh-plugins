@@ -1,6 +1,6 @@
 {
   "name": "@local/markdown-mermaid",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "private": true,
   "type": "module",
   "description": "Render Mermaid diagrams in DSH chat through the Markdown fence slot",
@@ -38,7 +38,7 @@
     "test:coverage": "node --test --test-timeout=5000 --experimental-test-coverage --test-coverage-include='src/diagram-*.ts' --test-coverage-include='src/zoom.ts' test/*.test.ts"
   },
   "dependencies": {
-    "mermaid": "11.12.0"
+    "mermaid": "13.0.0"
   },
   "devDependencies": {
     "@types/node": "26.2.0",

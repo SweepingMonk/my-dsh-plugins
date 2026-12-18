@@ -9,59 +9,39 @@ import {
   type DiagramConfig,
 } from '../src/diagram-theme.ts';
 
-// Exercise the pinned engine's detectors, config merging and parser. Node
+// Exercise the pinned engine's detectors, config resolution and parser. Node
 // cannot measure text or render SVG; real browser checks live outside these tests.
 mermaid.initialize({ startOnLoad: false });
 const fontFamily = '"PingFang SC", sans-serif';
 
 interface FlowchartTestConfig {
   [key: string]: unknown;
-  htmlLabels: boolean;
   diagramPadding: number;
 }
 
-type StyledThemeVariables = NonNullable<DiagramConfig['themeVariables']> & {
-  background: string;
-  radar: NonNullable<NonNullable<DiagramConfig['themeVariables']>['radar']>;
-  packet: NonNullable<NonNullable<DiagramConfig['themeVariables']>['packet']>;
-  treemap: NonNullable<NonNullable<DiagramConfig['themeVariables']>['treemap']>;
+type StyledTestConfig = Omit<DiagramConfig, 'theme' | 'themeVariables' | 'flowchart'> & {
+  theme: 'base';
+  themeVariables: NonNullable<DiagramConfig['themeVariables']> & Record<string, any>;
+  flowchart: FlowchartTestConfig;
 };
 
-interface StyledTestConfig extends Omit<
-  DiagramConfig,
-  'theme' | 'themeVariables' | 'themeCSS' | 'flowchart'
-> {
-  theme: 'base';
-  themeVariables: StyledThemeVariables;
-  themeCSS: string;
-  flowchart: FlowchartTestConfig;
+function config(type: string, dark = false): DiagramConfig {
+  return diagramConfig({ type, dark, fontFamily });
 }
 
-interface ParsedTestConfig extends StyledTestConfig {
-  journey: NonNullable<StyledTestConfig['journey']>;
-  timeline: NonNullable<StyledTestConfig['timeline']>;
-}
-
-function config(type: string, dark = false): StyledTestConfig {
-  return diagramConfig({ type, dark, fontFamily }) as StyledTestConfig;
-}
-
-async function parse(source: string, dark = false): Promise<ParsedTestConfig> {
+async function prepare(source: string, dark = false): Promise<StyledTestConfig> {
   const type = mermaid.detectType(source);
   mermaid.initialize(config(type, dark));
-  const { diagramType } = await mermaid.parse(source);
-  assert.equal(isFlowchart(type), isFlowchart(diagramType));
-  return mermaid.mermaidAPI.getConfig() as ParsedTestConfig;
+  const prepared = await mermaid.prepare(source);
+  return prepared.config as unknown as StyledTestConfig;
 }
 
 const detectors = [
   ['flowchart LR\nA --> B', 'flowchart-v2'],
-  ['graph LR\nA --> B', 'flowchart'],
+  ['graph LR\nA --> B', 'flowchart-v2'],
   ['flowchart-elk LR\nA --> B', 'flowchart-elk'],
   ['sequenceDiagram\nA->>B: hi', 'sequence'],
-  ['classDiagram\nclass A', 'class'],
   ['classDiagram-v2\nclass A', 'classDiagram'],
-  ['stateDiagram\n[*] --> A', 'state'],
   ['stateDiagram-v2\n[*] --> A', 'stateDiagram'],
   ['erDiagram\nA ||--o{ B : has', 'er'],
   ['gantt\nstart:2020-01-01, 1d', 'gantt'],
@@ -84,7 +64,7 @@ const detectors = [
   ['info', 'info'],
 ];
 
-test('the Mermaid 11.12 detector ids are all covered by the shared theme', () => {
+test('the Mermaid 13 detector ids are all covered by the shared theme', () => {
   const detected = new Set();
   for (const [source, expected] of detectors) {
     const type = mermaid.detectType(source);
@@ -92,13 +72,15 @@ test('the Mermaid 11.12 detector ids are all covered by the shared theme', () =>
     assert.equal(isStyledDiagram(type), true);
     detected.add(type);
   }
-  assert.equal(STYLED_TYPES.size, 27);
+  assert.equal(STYLED_TYPES.size, 24);
   assert.deepEqual(detected, STYLED_TYPES);
+  assert.equal(isFlowchart('flowchart-v2'), true);
   assert.equal(isStyledDiagram('zenuml'), false);
+  assert.equal(isStyledDiagram('usecase'), false);
   assert.equal(isStyledDiagram(undefined), false);
 });
 
-test('every covered type uses light/dark built-in tokens, host font and scoped CSS', () => {
+test('every covered type uses light/dark tokens, the host font and the 2px outline', () => {
   for (const type of STYLED_TYPES) {
     const light = config(type);
     const dark = config(type, true);
@@ -112,75 +94,71 @@ test('every covered type uses light/dark built-in tokens, host font and scoped C
     assert.equal(dark.themeVariables.background, '#0F172A', type);
     assert.equal(light.themeVariables.mainBkg, '#EDECE8', type);
     assert.equal(dark.themeVariables.mainBkg, '#1E293B', type);
-    assert.ok(light.themeCSS.includes('stroke-width: 2px'), type);
-    assert.ok(!light.themeCSS.includes('!important'), type);
-    assert.ok(light.secure.includes('themeCSS'), type);
+    assert.equal(light.themeVariables.strokeWidth, '2px', type);
+    assert.equal(light.themeVariables.clusterStrokeWidth, '2px', type);
+    assert.equal(light.themeVariables.relationStrokeWidth, '2px', type);
+    assert.equal(light.themeVariables.classMarkerStrokeWidth, 2, type);
+    assert.equal(light.themeVariables.classFilledMarkerStrokeWidth, 2, type);
+    assert.ok(light.secure.includes('themeVariables'), type);
     assert.ok(light.secure.includes('fontFamily'), type);
+    // v13 has no author stylesheet or HTML-label config; neither key may leak.
+    const loose = light as unknown as Record<string, unknown>;
+    assert.equal(loose.themeCSS, undefined);
+    assert.equal(loose.htmlLabels, undefined);
+    assert.equal((light.flowchart as unknown as Record<string, unknown>).htmlLabels, undefined);
   }
 });
 
-test('diagram-specific hooks replace renderer defaults instead of leaking them', () => {
-  const c = config('c4');
-  assert.ok(c.secure.includes('c4'));
-  const c4 = c.c4!;
-  const defaultC4 = mermaid.mermaidAPI.defaultConfig.c4! as unknown as Record<string, unknown>;
-  for (const key of Object.keys(defaultC4).filter(key => /_(bg|border)_color$/u.test(key))) {
-    assert.notEqual(c4[key], defaultC4[key], key);
-  }
-  for (const key of Object.keys(c4).filter(key => key.endsWith('FontFamily'))) {
-    assert.equal(c4[key], fontFamily, key);
-  }
-  assert.equal(c4.person_bg_color, c.themeVariables.cScale0);
-  assert.equal(c4.container_bg_color, c.themeVariables.cScale1);
-  assert.equal(c4.component_bg_color, c.themeVariables.cScale2);
-
+test('theme variables replace the removed v12 per-diagram hooks', () => {
   const sequence = config('sequence');
   assert.equal(sequence.themeVariables.actorBkg, sequence.themeVariables.mainBkg);
-  assert.match(sequence.themeCSS, /rect\.actor, rect\.note, polygon\.labelBox/u);
-  assert.match(sequence.themeCSS, /messageLine0/u);
+  assert.equal(sequence.themeVariables.signalColor, sequence.themeVariables.lineColor);
 
   const gantt = config('gantt');
   assert.notEqual(gantt.themeVariables.taskBkgColor, '#fff4dd');
   assert.notEqual(gantt.themeVariables.gridColor, 'lightgrey');
-  assert.match(gantt.themeCSS, /\.grid \.tick line/u);
 
   const journey = config('journey');
-  const journeyHooks = journey.journey!;
-  assert.equal(journeyHooks.actorColours.length, 12);
-  assert.equal(journeyHooks.actorColours[0], journey.themeVariables.actor0);
-  assert.equal(journeyHooks.sectionColours[0], journey.themeVariables.textColor);
-  assert.equal(journeyHooks.taskFontFamily, fontFamily);
-  assert.ok(journey.secure.includes('journey'));
-  assert.match(journey.themeCSS, /circle\.face/u);
+  assert.equal(journey.themeVariables.fillType0, journey.themeVariables.cScale0);
+  assert.equal(journey.themeVariables.actor0, journey.themeVariables.cScalePeer0);
+  assert.equal(journey.themeVariables.faceColor, journey.themeVariables.cScale2);
+  assert.equal(journey.journey, undefined);
 
   const timeline = config('timeline');
-  assert.equal(timeline.timeline!.taskFontFamily, fontFamily);
-  assert.ok(timeline.secure.includes('timeline'));
-  assert.match(timeline.themeCSS, /node-line-/u);
+  assert.equal(timeline.timeline, undefined);
+  assert.equal(timeline.themeVariables.strokeWidth, '2px');
 
   const radar = config('radar');
-  assert.equal(radar.themeVariables.radar.curveStrokeWidth, 2);
-  assert.match(radar.themeCSS, /radarGraticule/u);
+  assert.equal(radar.themeVariables.radarAxisStrokeWidth, 2);
+  assert.equal(radar.themeVariables.radarCurveStrokeWidth, 2);
+  assert.equal(radar.themeVariables.radarGraticuleStrokeWidth, 1);
+  assert.equal(radar.themeVariables.radar, undefined);
 
   const packet = config('packet');
-  assert.equal(packet.themeVariables.packet.blockStrokeWidth, '2px');
-  assert.equal(packet.themeVariables.packet.labelColor, packet.themeVariables.textColor);
+  assert.equal(packet.themeVariables.packetBlockStrokeWidth, '2px');
+  assert.equal(packet.themeVariables.packetLabelColor, packet.themeVariables.textColor);
 
   const treemap = config('treemap');
-  assert.equal(treemap.themeVariables.treemap.leafStrokeWidth, '2px');
-  assert.equal(treemap.themeVariables.treemap.sectionStrokeColor, treemap.themeVariables.lineColor);
-  assert.match(treemap.themeCSS, /treemapLeaf/u);
+  assert.equal(treemap.themeVariables.treemapLeafStrokeWidth, '2px');
+  assert.equal(treemap.themeVariables.treemapSectionStrokeWidth, '2px');
+
+  const xy = config('xychart');
+  assert.equal(xy.themeVariables.xyChartBackgroundColor, xy.themeVariables.background);
+  assert.equal(xy.themeVariables.xyChartPlotColorPalette, xy.themeVariables.xyChartPlotColorPalette);
 
   const git = config('gitGraph');
-  assert.match(git.themeCSS, /branchLabelBkg\.label0/u);
-  assert.match(git.themeCSS, /\.branch, \.arrow/u);
+  assert.equal(git.themeVariables.git0, git.themeVariables.cScalePeer0);
+  assert.equal(git.themeVariables.gitArrowWidth, '2px');
 
-  const mindmap = config('mindmap');
-  assert.match(mindmap.themeCSS, /section-edge-0/u);
-  assert.match(mindmap.themeCSS, /section-root circle/u);
+  const klass = config('classDiagram');
+  assert.equal(klass.themeVariables.classText, klass.themeVariables.textColor);
 
-  const klass = config('class');
-  assert.match(klass.themeCSS, /marker\.lollipop circle/u);
+  const c4 = config('c4');
+  assert.equal(c4.c4, undefined);
+  assert.equal(c4.themeVariables.c4PersonBgColor, c4.themeVariables.cScale0);
+  assert.equal(c4.themeVariables.c4ContainerBgColor, c4.themeVariables.cScale1);
+  assert.equal(c4.themeVariables.c4ElementTextColor, c4.themeVariables.textColor);
+  assert.equal(c4.themeVariables.c4RelationColor, c4.themeVariables.lineColor);
 
   const sankey = config('sankey');
   assert.equal(sankey.themeVariables.darkMode, false);
@@ -188,16 +166,18 @@ test('diagram-specific hooks replace renderer defaults instead of leaking them',
 });
 
 test('graph and flowchart share a palette without changing native spacing, routes or font', async () => {
-  const native = mermaid.mermaidAPI.defaultConfig.flowchart as unknown as FlowchartTestConfig;
-  const graph = await parse('%% comment\ngraph LR\nClient --> Service --> Database');
-  const flow = await parse('---\ntitle: demo\n---\nflowchart TB\nA --> B');
+  mermaid.initialize({ startOnLoad: false });
+  const native = (await mermaid.prepare('flowchart TB\nA --> B')).config as unknown as StyledTestConfig;
+  const graph = await prepare('%% comment\ngraph LR\nClient --> Service --> Database');
+  const flow = await prepare('---\ntitle: demo\n---\nflowchart TB\nA --> B');
   assert.equal(flow.themeVariables.mainBkg, graph.themeVariables.mainBkg);
   assert.equal(flow.themeVariables.fontFamily, fontFamily);
   assert.equal(flow.fontFamily, fontFamily);
-  for (const key of ['nodeSpacing', 'rankSpacing', 'curve', 'padding', 'defaultRenderer']) {
-    assert.equal(flow.flowchart[key], native[key]);
+  assert.equal(flow.flowchart.diagramPadding, 20);
+  assert.ok(flow.flowchart.diagramPadding > native.flowchart.diagramPadding);
+  for (const key of ['nodeSpacing', 'rankSpacing', 'curve', 'padding', 'wrappingWidth', 'minNodeWidth']) {
+    assert.equal(flow.flowchart[key], native.flowchart[key], key);
   }
-  assert.ok(flow.flowchart.diagramPadding > native.diagramPadding);
   const v = flow.themeVariables;
   assert.notEqual(v.background, v.mainBkg);
   assert.notEqual(v.mainBkg, v.clusterBkg);
@@ -208,15 +188,15 @@ test('graph and flowchart share a palette without changing native spacing, route
 test('unknown diagram types use Mermaid light/dark fallbacks without host colors', () => {
   const light = config('zenuml');
   assert.equal(light.theme, 'default');
-  assert.equal(light.themeCSS, undefined);
   assert.deepEqual(light.themeVariables, { darkMode: false, fontFamily });
+  assert.equal((light as unknown as Record<string, unknown>).themeCSS, undefined);
   const dark = config('zenuml', true);
   assert.equal(dark.theme, 'dark');
   assert.deepEqual(dark.themeVariables, { darkMode: true, fontFamily });
 });
 
 test('front matter cannot override rendering safeguards or the host font', async () => {
-  const config = await parse(`---
+  const config = await prepare(`---
 config:
   securityLevel: loose
   startOnLoad: true
@@ -227,6 +207,7 @@ config:
     htmlLabels: true
   themeCSS: invalid
   fontFamily: monospace
+  theme: dark
 ---
 flowchart TD
 A --> B`);
@@ -234,51 +215,62 @@ A --> B`);
   assert.equal(config.startOnLoad, false);
   assert.equal(config.maxTextSize, 50000);
   assert.equal(config.maxEdges, 500);
-  assert.equal(config.htmlLabels, false);
-  assert.equal(config.flowchart.htmlLabels, false);
   assert.equal(config.fontFamily, fontFamily);
-  assert.ok(config.themeCSS && config.themeCSS !== 'invalid');
+  assert.equal(config.theme, 'base');
+  assert.equal(config.themeVariables.background, '#F5F4EF');
+  const loose = config as unknown as Record<string, unknown>;
+  assert.equal(loose.htmlLabels, undefined);
+  assert.equal(loose.themeCSS, undefined);
+  assert.equal((config.flowchart as unknown as Record<string, unknown>).htmlLabels, undefined);
 });
 
 test('front matter cannot override the theme for non-flow diagrams either', async () => {
-  const config = await parse(`---
+  const config = await prepare(`---
 config:
   securityLevel: loose
   themeCSS: invalid
   fontFamily: monospace
   maxTextSize: 90000
+  theme: dark
+  themeVariables:
+    background: "#000000"
 ---
 sequenceDiagram
 A->>B: hello`);
   assert.equal(config.securityLevel, 'strict');
   assert.equal(config.fontFamily, fontFamily);
-  assert.ok(config.themeCSS && config.themeCSS !== 'invalid');
+  assert.equal(config.theme, 'base');
+  assert.equal(config.themeVariables.background, '#F5F4EF');
   assert.equal(config.maxTextSize, 50000);
+  assert.equal((config as unknown as Record<string, unknown>).themeCSS, undefined);
 });
 
-test('front matter cannot override the journey or timeline theme hooks', async () => {
-  const journey = await parse(`---
+test('front matter cannot override the journey or timeline theme variables', async () => {
+  const journey = await prepare(`---
 config:
   securityLevel: loose
-  journey:
+  theme: dark
+  themeVariables:
+    actor0: "#ff0000"
     taskFontFamily: monospace
-    taskMargin: 99
 ---
 journey
 section S
 Task: 5: A`);
   assert.equal(journey.securityLevel, 'strict');
-  assert.equal(journey.journey.taskFontFamily, fontFamily);
-  assert.notEqual(journey.journey.taskMargin, 99);
+  assert.equal(journey.theme, 'base');
+  assert.notEqual(journey.themeVariables.actor0, '#ff0000');
 
-  const timeline = await parse(`---
+  const timeline = await prepare(`---
 config:
-  timeline:
-    taskFontFamily: monospace
+  theme: dark
+  themeVariables:
+    background: "#000000"
 ---
 timeline
 2020 : A`);
-  assert.equal(timeline.timeline.taskFontFamily, fontFamily);
+  assert.equal(timeline.theme, 'base');
+  assert.equal(timeline.themeVariables.background, '#F5F4EF');
 });
 
 test('explicit styles and special edge semantics reach the real layout input', async () => {
@@ -288,37 +280,39 @@ style A fill:#ffffff
 classDef accent stroke:#ff0000
 class B accent
 linkStyle 0 stroke:#123456,stroke-width:4px`;
-  await parse(source);
-  const diagram = await mermaid.mermaidAPI.getDiagramFromText(source);
+  const type = mermaid.detectType(source);
+  mermaid.initialize(config(type));
+  const prepared = await mermaid.prepare(source);
   interface LayoutNode {
     id: string;
-    cssStyles: string;
-    cssCompiledStyles: string;
+    styles: string[];
+    classes: string[];
   }
   interface LayoutEdge {
-    style: string;
-    arrowTypeStart: string;
-    arrowTypeEnd: string;
-    pattern: string;
-    thickness: string;
+    type: string;
+    stroke: string;
+    style?: string[];
   }
-  const { nodes, edges } = (diagram.db as unknown as {
-    getData(): { nodes: LayoutNode[]; edges: LayoutEdge[] };
-  }).getData();
+  interface LayoutModel {
+    vertices: LayoutNode[];
+    edges: LayoutEdge[];
+    classes: { id: string; styles: string[] }[];
+  }
+  const model = prepared.parse.model as unknown as LayoutModel;
   const node = (id: string): LayoutNode => {
-    const found = nodes.find(item => item.id === id);
+    const found = model.vertices.find(item => item.id === id);
     assert.ok(found);
     return found;
   };
-  assert.ok(node('A').cssStyles.includes('fill:#ffffff'));
-  assert.ok(node('B').cssCompiledStyles.includes('stroke:#ff0000'));
-  assert.ok(edges[0].style.includes('stroke:#123456'));
-  assert.ok(edges[0].style.includes('stroke-width:4px'));
-  assert.equal(edges[0].arrowTypeStart, 'arrow_point');
-  assert.equal(edges[0].arrowTypeEnd, 'arrow_point');
-  assert.equal(edges[1].pattern, 'dotted');
-  assert.equal(edges[2].arrowTypeEnd, 'arrow_circle');
-  assert.equal(edges[3].arrowTypeEnd, 'arrow_cross');
-  assert.equal(edges[4].thickness, 'thick');
-  assert.equal(edges[5].thickness, 'invisible');
+  assert.ok(node('A').styles.includes('fill:#ffffff'));
+  assert.ok(node('B').classes.includes('accent'));
+  assert.ok(model.classes.find(item => item.id === 'accent')!.styles.includes('stroke:#ff0000'));
+  assert.ok(model.edges[0].style!.includes('stroke:#123456'));
+  assert.ok(model.edges[0].style!.includes('stroke-width:4px'));
+  assert.equal(model.edges[0].type, 'double_arrow_point');
+  assert.equal(model.edges[1].stroke, 'dotted');
+  assert.equal(model.edges[2].type, 'double_arrow_circle');
+  assert.equal(model.edges[3].type, 'double_arrow_cross');
+  assert.equal(model.edges[4].stroke, 'thick');
+  assert.equal(model.edges[5].stroke, 'invisible');
 });

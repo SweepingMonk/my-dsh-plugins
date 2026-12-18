@@ -1,7 +1,7 @@
 /**
  * Serialize diagram rendering without depending on a browser or UI framework.
  *
- * renderSvg(request, isActive, signal) receives the original request and may check
+ * renderSvg(request, isActive) receives the original request and may check
  * isActive() before touching adapter-owned state; it becomes false on cancellation
  * or outcome delivery. Its promise must cover the entire engine operation:
  * cancellation does not stop it or free its queue slot.
@@ -40,7 +40,6 @@ export interface DiagramRendererDependencies<Request> {
   renderSvg(
     request: Request,
     isActive: () => boolean,
-    signal: AbortSignal,
   ): string | undefined | Promise<string | undefined>;
   createImageUrl(svg: string): string;
   revokeImageUrl(url: string): void;
@@ -92,7 +91,6 @@ export function createDiagramRenderer<Request>(
     submit(request: Request, priority: DiagramPriority = 'visible'): DiagramTask {
       let settled = false;
       let candidate: DiagramArtifact | null = null;
-      let controller: AbortController | null = null;
       let resolveResult!: (outcome: DiagramResult) => void;
       const result = new Promise<DiagramResult>(resolve => { resolveResult = resolve; });
       const isActive = () => !settled;
@@ -138,14 +136,11 @@ export function createDiagramRenderer<Request>(
 
       const run = async (): Promise<void> => {
         try {
-          controller = new AbortController();
-          const svg = await renderSvg(request, isActive, controller.signal);
+          const svg = await renderSvg(request, isActive);
           // Never await image decoding in drain().
           if (isActive() && svg !== undefined) void prepare(svg).catch(fail);
         } catch (error) {
           fail(error);
-        } finally {
-          controller = null;
         }
       };
 
@@ -165,7 +160,6 @@ export function createDiagramRenderer<Request>(
         cancel(): void {
           waiting.delete(entry);
           finish({ status: 'cancelled' });
-          controller?.abort();
           candidate?.release();
           candidate = null;
         },

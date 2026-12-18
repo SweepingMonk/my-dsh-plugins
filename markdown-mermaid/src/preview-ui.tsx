@@ -36,16 +36,6 @@ export const css = `
   background: var(--dsw-alias-bg-layer-1);
   border-radius: 14px;
 }
-.local-mm-measure {
-  position: absolute;
-  visibility: hidden;
-  font-family: var(--dsw-font-family, sans-serif);
-  pointer-events: none;
-  inset-inline-start: 0;
-  top: 0;
-  width: 100%;
-  overflow: hidden;
-}
 .local-mm-header, .local-mm-actions, .local-mm-zoom-tools {
   display: flex;
   align-items: center;

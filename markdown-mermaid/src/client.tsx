@@ -20,7 +20,6 @@ import {
 } from './diagram-session.ts';
 import { clampZoom, fitZoom, wheelZoom, zoomPercent, type DiagramSize } from './zoom.ts';
 import { css, Icon } from './preview-ui.tsx';
-import type { DiagramWorkspaceTicket } from './diagram-workspace.ts';
 
 const NS = 'localMarkdownMermaid';
 const VERSION = typeof __PLUGIN_VERSION__ === 'undefined' ? '0.0.0' : __PLUGIN_VERSION__;
@@ -239,16 +238,15 @@ interface MermaidDiagramProps {
 
 function MermaidDiagram({ source, streaming, environment, t, id, fallback }: MermaidDiagramProps) {
   const environmentKey = useSyncExternalStore(environment.subscribe, environment.getSnapshot);
-  const [workspace, mount] = useState<DiagramWorkspaceTicket | null>(null);
   const figure = useRef<HTMLElement | null>(null);
   const [session, setSession] = useState<DiagramSession<DiagramEnvironmentSnapshot> | null>(null);
   const [enlarged, setEnlarged] = useState(false);
   const [showSource, setShowSource] = useState(false);
   // Create inside the effect so Strict Mode's cleanup/setup gets a fresh owner.
   useLayoutEffect(() => {
-    // Bind only the fence's mount callback and diagnostics, never a DOM node.
+    // Bind this fence's environment into the shared renderer; each fence owns its session.
     const owner = createDiagramSession<DiagramEnvironmentSnapshot>({ renderer: {
-      submit: (input, priority) => diagramRenderer.submit({ ...input, environment, mount }, priority),
+      submit: (input, priority) => diagramRenderer.submit({ ...input, environment }, priority),
     } });
     setSession(owner);
     return () => owner.dispose();
@@ -297,10 +295,9 @@ function MermaidDiagram({ source, streaming, environment, t, id, fallback }: Mer
   };
   const messageKey: MessageKey = reason === 'too-large' ? 'tooLarge'
     : reason === 'image-load' ? 'imageError' : error ? 'error' : 'loading';
-  const measure = workspace && <div ref={workspace.ref} className="local-mm-measure" aria-hidden="true" />;
-  if (streaming && !ready) return <>{measure}{fallback}</>;
+  if (streaming && !ready) return fallback;
   const deferred = !current || current.status === 'deferred';
-  return <>{measure}<figure ref={figure} className="local-mm-diagram" data-mermaid-state={current?.status ?? 'deferred'}
+  return <figure ref={figure} className="local-mm-diagram" data-mermaid-state={current?.status ?? 'deferred'}
     data-view={preview ? 'preview' : 'source'} aria-label={t('diagram')}
     onFocusCapture={() => { if (pendingHistory) setShowSource(true); }}
     onBlurCapture={event => {
@@ -327,7 +324,7 @@ function MermaidDiagram({ source, streaming, environment, t, id, fallback }: Mer
     </button> : fallback}
     {current?.status === 'ready' && !showSource && enlarged && <ZoomPreview url={current.artifact.value} t={t} id={id} description={description}
       onImageError={failImage} onClose={() => setEnlarged(false)} />}
-  </figure></>;
+  </figure>;
 }
 /** Scope the mounted UI to the fence selected by Chat, never to document DOM. */
 interface DiagramFenceProps {

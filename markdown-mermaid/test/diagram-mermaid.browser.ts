@@ -59,30 +59,8 @@ test('real Mermaid initializes once per diagram type and UI environment', {
       let snapshot = version(1, false, 'sans-serif');
       const environment = { getSnapshot: () => snapshot };
 
-      function oneRenderMount() {
-        let ticket = null;
-        let host = null;
-        return function mount(next) {
-          if (next) {
-            ticket = next;
-            host = document.createElement('div');
-            host.style.cssText = 'position:absolute;left:-9999px;top:0';
-            const container = document.createElement('div');
-            host.append(container);
-            document.body.append(host);
-            next.ref(container);
-          } else {
-            ticket?.ref(null);
-            ticket = null;
-            host?.remove();
-            host = null;
-          }
-        };
-      }
-
       async function draw(code, environmentKey = snapshot) {
-        return renderSvg({ code, environmentKey, environment, mount: oneRenderMount() },
-          () => true, new AbortController().signal);
+        return renderSvg({ code, environmentKey, environment }, () => true);
       }
 
       function canvasFill(svg) {
@@ -97,7 +75,7 @@ test('real Mermaid initializes once per diagram type and UI environment', {
         try {
           check('starts with no Mermaid initialization', initializeCalls.length === 0);
           const first = await draw(flow('A'));
-          check('first render bootstraps detectors and applies its config', initializeCalls.length === 2,
+          check('first render applies its config without a bootstrap initialize', initializeCalls.length === 1,
             String(initializeCalls.length));
           check('first render returns finalized SVG', typeof first === 'string' && first.includes('<svg'));
           const lightConfig = initializeCalls[initializeCalls.length - 1];
@@ -106,13 +84,13 @@ test('real Mermaid initializes once per diagram type and UI environment', {
             String(canvasFill(first)));
 
           await draw(flow('C'));
-          check('same type, theme and font skips initialize', initializeCalls.length === 2,
+          check('same type, theme and font skips initialize', initializeCalls.length === 1,
             String(initializeCalls.length));
 
           snapshot = version(2, true, 'sans-serif');
           const dark = await draw(flow('D'));
           const darkConfig = initializeCalls[initializeCalls.length - 1];
-          check('theme change initializes again', initializeCalls.length === 3, String(initializeCalls.length));
+          check('theme change initializes again', initializeCalls.length === 2, String(initializeCalls.length));
           check('dark SVG uses the new background',
             darkConfig.themeVariables.background !== lightConfig.themeVariables.background
               && canvasFill(dark) === darkConfig.themeVariables.background);
@@ -121,15 +99,15 @@ test('real Mermaid initializes once per diagram type and UI environment', {
           snapshot = version(3, true, font);
           const fontSvg = await draw(flow('E'));
           check('font change initializes again',
-            initializeCalls.length === 4 && initializeCalls[initializeCalls.length - 1].fontFamily === font,
+            initializeCalls.length === 3 && initializeCalls[initializeCalls.length - 1].fontFamily === font,
             String(initializeCalls.length));
           check('font change reaches the SVG', fontSvg.includes('PingFang SC'));
 
           await draw(sequence);
-          check('diagram type change initializes again', initializeCalls.length === 5,
+          check('diagram type change initializes again', initializeCalls.length === 4,
             String(initializeCalls.length));
           await draw(sequence);
-          check('repeated type after a change skips initialize', initializeCalls.length === 5,
+          check('repeated type after a change skips initialize', initializeCalls.length === 4,
             String(initializeCalls.length));
 
           const old = snapshot;
@@ -137,7 +115,7 @@ test('real Mermaid initializes once per diagram type and UI environment', {
           let obsolete = '';
           try { await draw(flow('F'), old); } catch (error) { obsolete = String(error?.message || error); }
           check('an old environment snapshot is rejected', obsolete === 'Obsolete diagram request', obsolete);
-          check('rejected request does not initialize', initializeCalls.length === 5,
+          check('rejected request does not initialize', initializeCalls.length === 4,
             String(initializeCalls.length));
         } catch (error) {
           report.errors.push(String(error?.stack || error));
@@ -163,7 +141,7 @@ test('real Mermaid initializes once per diagram type and UI environment', {
     await writeFile(runnerPath, bundled.outputFiles[0].text);
     const pagePath = join(temporaryDirectory, 'page.html');
     const html = `<!doctype html>
-      <html><body><pre id="report"></pre>
+      <html><head><meta charset="utf-8"></head><body><pre id="report"></pre>
       <script src="${pathToFileURL(mermaidPath).href}"></script>
       <script src="${pathToFileURL(runnerPath).href}"></script></body></html>`;
     await writeFile(pagePath, html);

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDiagramRenderer, type DiagramRenderer } from '../src/diagram-renderer.ts';
-import { withDiagramWorkspace, type DiagramWorkspaceTicket } from '../src/diagram-workspace.ts';
 import { createDiagramSession, type DiagramInput } from '../src/diagram-session.ts';
 import {
   createDiagramViewport,
@@ -68,7 +67,6 @@ function engine(
   renderSvg: (
     request: TestRequest,
     isActive: () => boolean,
-    signal: AbortSignal,
   ) => string | undefined | Promise<string | undefined>,
 ) {
   return createDiagramRenderer<TestRequest>({
@@ -87,19 +85,7 @@ function history(renderer: DiagramRenderer<TestRequest>, code: string) {
 test('100 mounted fences: only visible and nearby sources render after scroll restoration, in that order', async t => {
   const { observe, observers, flush, frames } = viewport();
   const calls: string[] = [];
-  const mounts: string[] = [];
-  let current: DiagramWorkspaceTicket<TestTarget> | undefined;
-  const renderer = engine(({ code }, active, signal) => withDiagramWorkspace<TestTarget, string>(ticket => {
-    if (ticket) {
-      assert.equal(current, undefined);
-      mounts.push(code);
-      current = ticket;
-      ticket.ref({});
-    } else {
-      current?.ref(null);
-      current = undefined;
-    }
-  }, signal, () => { calls.push(code); return code; }));
+  const renderer = engine(({ code }) => { calls.push(code); return code; });
   const entries = Array.from({ length: 100 }, (_, i) => {
     const entry = history(renderer, String(i));
     const stop = observe(entry.target, entry.session.setVisibility);
@@ -115,12 +101,10 @@ test('100 mounted fences: only visible and nearby sources render after scroll re
   visible.report(true, target(99), target(98));
   assert.equal(frames.size, 1);
   assert.ok(entries.every(({ session }) => snapshotOf(session).status === 'deferred'));
-  assert.equal(mounts.length, 0);
+  assert.deepEqual(calls, []);
   flush();
   await Promise.all(entries.map(entry => entry.completion()));
   assert.deepEqual(calls, ['98', '99', '97']);
-  assert.deepEqual(mounts, calls);
-  assert.equal(current, undefined);
   assert.equal(entries.filter(({ session }) => snapshotOf(session).status === 'deferred').length, 97);
   visible.report(false, target(98));
   nearby.report(false, target(98));
@@ -129,7 +113,6 @@ test('100 mounted fences: only visible and nearby sources render after scroll re
   flush();
   await entries[15].completion();
   assert.deepEqual(calls, ['98', '99', '97', '15']);
-  assert.deepEqual(mounts, calls);
 });
 
 test('a viewport update promotes queued history without resubmitting or waiting for live finalization', async () => {
