@@ -24,6 +24,7 @@
 - 每张图的 `DiagramSession` 仅依赖 `renderer`。它按 `code`、`streaming`、`environmentKey` 判断输入是否连续，负责节流、任务取消和已交付产物的替换与释放，不读取 DOM 或解析产物内容。
 - `diagram-theme.js` 按 Mermaid 类型选择渲染配置和统一 token。大多数图使用 `themeVariables` 的公共色板；时序、旅程、甘特等图另有渲染器专属键和必要的作用域 CSS。Mermaid 11.12.0 的 Sankey 使用固定 Tableau 配色，后处理仅替换这些已知默认色，不影响用户自定义颜色。`themeCSS`、`fontFamily` 和公共主题不接受围栏配置覆盖。
 - `diagram-svg.js` 对已净化的 SVG 设定固有尺寸和为全部内置图补统一画布（`info` 使用固定尺寸），并处理流程图及块图的普通箭头、Sankey 配色；C4 输出补上缺失的 `xlink` 命名空间。修饰失败时退回引擎原图。主题、节点类名和默认色适配 Mermaid 11.12.0，升级时须核对[全类型示例](<example.md>)。
+- `diagram-mermaid.js` 是 Mermaid 引擎适配器，唯一导出 `renderSvg(request, isActive, signal)`。它负责惰性导入、检测类型、按类型 / 亮暗 / 字体重建配置并 `initialize`、借用围栏临时节点调用 `render`，再执行 SVG 后处理。仅当 `type`、`dark`、`fontFamily` 都与上次初始化一致时跳过重复的 `initialize`，因此依赖 `DiagramRenderer` 的串行约束和这个适配器是唯一初始化调用方。首次导入仍须先初始化以注册内置检测器；已开始的 `mermaid.render` 不可取消。
 - `DiagramEnvironment` 在插件激活时统一订阅一次 `theme/change`。按 DSH `0.3.0-rc.3` 的快照契约，仅在亮暗模式或 `fontFamilies.text` 改变时发布新快照；快照携带 `fontFamily`，字体为空或缺失时回退到 `sans-serif`，不再从 DOM 读取计算样式。图表颜色完全由统一主题提供，宿主颜色覆盖不再触发重绘。图表未使用宿主字号设置，代码和终端字体也不触发重绘。旧宿主缺少字体字段时退回比较宿主版本号 `revision`。不轮询 CSS，不监听独立的 Web 字体下载。
 - 围栏只绑定挂载回调和诊断信息，不持有独立的渲染器。共享队列选中任务后，`withDiagramWorkspace` 在该围栏的 React 树内请求临时渲染节点，等 ref 就绪才调用引擎；完成或出错后移除节点，再让出队列。等待挂载时取消可直接跳过，已开始的计算仍须等引擎结束。无需全局浮层、额外 Slot 或向 `body` 追加节点。
 - 所有围栏共享 `DiagramRenderer` 的 Mermaid 串行队列。首次出图和后续替换都在队列外等待图片解码，成功后才以 `ready` 交付 `{ value, release() }`。交付前取消或解码失败由渲染器回收；交付后由单图会话回收。预览和放大浮层用 `failDisplay(artifact)` 反馈展示失败，过期产物的事件会被忽略。
@@ -50,10 +51,11 @@ node --test --test-timeout=5000 test/*.test.mjs
 npm run test:browser   # 需要 Chrome；可用 CHROME_PATH 指定路径
 ```
 
-测试覆盖主题配置、渲染队列、单图生命周期、缩放（含超长图的滚轮方向和比例显示），以及构建产物的惰性模块注册 smoke test。
+测试覆盖主题配置、渲染队列、单图生命周期、缩放（含超长图的滚轮方向和比例显示）、适配器初始化复用，以及构建产物的惰性模块注册 smoke test。
 
 - 主题测试使用已安装的 Mermaid 覆盖全部 27 个检测器 ID，核对亮暗 token、专属配置、字体、默认色替换、安全限制和显式样式。它们不验证浏览器中的 SVG、字体和 CSS 最终效果。
 - 浏览器 smoke 测试用无头 Chrome 和真实 Mermaid 引擎把示例中的全部图在亮暗模式各渲染一次，验证最终 SVG 的画布、固有尺寸、宿主字体和 marker 单位；没有 Chrome 时跳过，不替代 DSH 宿主内的视觉验收。
+- 适配器浏览器测试用无头 Chrome 和真实 Mermaid，统计 `initialize` 调用次数，验证相同类型 / 亮暗 / 字体的连续渲染复用配置，类型、主题或字体改变后重新初始化，旧环境快照的请求被拒绝。没有 Chrome 时跳过。
 
 - 行为测试直接导入生产模块，替换外部引擎、图片解码和 URL 分配器，用虚拟时钟和受控 Promise 验证节流、合并、最终复用、多图隔离、串行、取消、失败恢复、A→B→A 过期结果、订阅重入、URL 所有权、卸载及缩放；不使用 sleep 或伪 DOM。
 - 视口测试注入受控的观察通知、帧和让步信号，验证百图批量挂载、优先级变化、取消与重入、观察器清理及降级；不代表真实布局、绘制时机或耗时。

@@ -1,9 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createDiagramRenderer } from './diagram-renderer.js';
 import { createDiagramEnvironment } from './diagram-environment.js';
-import { diagramConfig, isStyledDiagram } from './diagram-theme.js';
-import { finalizeDiagramSvg } from './diagram-svg.js';
-import { withDiagramWorkspace } from './diagram-workspace.js';
+import { renderSvg } from './diagram-mermaid.js';
 import { createDiagramViewport } from './diagram-viewport.js';
 import { continuesStream, createDiagramSession, sameDiagramInput, shouldShowSource } from './diagram-session.js';
 import { clampZoom, fitZoom, wheelZoom, zoomPercent } from './zoom.js';
@@ -31,32 +29,10 @@ const dictionaries = {
 };
 const diagnostics = new Map();
 const zoomDiagnostics = new Map();
-let serial = 0;
-let mermaidModule;
+let fenceSerial = 0;
 const EMPTY_SOURCE = Object.freeze({ status: 'source', input: null });
 const readEmpty = () => EMPTY_SOURCE;
 const noSubscribe = () => () => {};
-async function renderSvg({ code: source, environmentKey, environment, mount }, isActive, signal) {
-  const current = () => isActive() && environment.getSnapshot() === environmentKey;
-  if (!current()) throw new Error('Obsolete diagram request');
-  mermaidModule ??= import('mermaid').then(({ default: engine }) => {
-    // The built-in detectors are registered on first initialization.
-    engine.initialize({ startOnLoad: false });
-    return engine;
-  });
-  const mermaid = await mermaidModule;
-  if (!current()) throw new Error('Obsolete diagram request');
-  return withDiagramWorkspace(mount, signal, async container => {
-    if (!current() || !container.isConnected) throw new Error('Diagram is no longer mounted');
-    let type;
-    try { type = mermaid.detectType(source); } catch { /* Let render report the actual syntax error. */ }
-    const config = diagramConfig({ type, dark: environmentKey.dark, fontFamily: environmentKey.fontFamily });
-    mermaid.initialize(config);
-    const result = await mermaid.render(`local-mm-${++serial}`, source, container);
-    if (!current()) throw new Error('Obsolete diagram request');
-    return finalizeDiagramSvg(result, config);
-  });
-}
 
 const observeDiagram = createDiagramViewport(globalThis);
 const diagramRenderer = createDiagramRenderer({
@@ -282,7 +258,7 @@ function MermaidDiagram({ source, streaming, environment, t, id, fallback }) {
 }
 /** Scope the mounted UI to the fence selected by Chat, never to document DOM. */
 function DiagramFence({ code, streaming, children, t, environment }) {
-  const [id] = useState(() => ++serial);
+  const [id] = useState(() => ++fenceSerial);
   return <>
     <style>{css}</style>
     <MermaidDiagram source={code} streaming={streaming} environment={environment} t={t} id={id} fallback={children} />

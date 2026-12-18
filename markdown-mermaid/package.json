@@ -33,7 +33,7 @@
   "scripts": {
     "build": "node build.mjs",
     "test": "node --test --test-timeout=5000 test/*.test.mjs",
-    "test:browser": "node --test --test-timeout=60000 test/diagram-svg.browser.mjs",
+    "test:browser": "node --test --test-timeout=60000 test/*.browser.mjs",
     "test:coverage": "node --test --test-timeout=5000 --experimental-test-coverage --test-coverage-include='src/diagram-*.js' --test-coverage-include='src/zoom.js' test/*.test.mjs"
   },
   "dependencies": {
