@@ -30,6 +30,7 @@ test('one shared subscription ignores unrelated settings and detaches on disposa
   const { environment, change, theme, subscriptions } = fixture(t);
   const initial = environment.getSnapshot();
   assert.ok(Object.isFrozen(initial));
+  assert.equal(initial.fontFamily, 'sans');
   let count = 0;
   const stops = Array.from({ length: 100 }, () => environment.subscribe(() => count++));
   assert.equal(subscriptions.size, 1);
@@ -45,6 +46,7 @@ test('one shared subscription ignores unrelated settings and detaches on disposa
   change();
   assert.equal(count, 99);
   assert.notStrictEqual(environment.getSnapshot(), initial);
+  assert.equal(environment.getSnapshot().fontFamily, 'serif');
   assert.equal(initial.revision, 0);
   environment.dispose();
   assert.equal(subscriptions.size, 0);
@@ -52,7 +54,7 @@ test('one shared subscription ignores unrelated settings and detaches on disposa
   assert.equal(count, 99);
 });
 
-test('light/dark, color overrides and their removal invalidate even for identical source', t => {
+test('light/dark invalidates while host color token overrides no longer do', t => {
   const { environment, theme, change } = fixture(t);
   const snapshots = [];
   environment.subscribe(() => snapshots.push(environment.getSnapshot()));
@@ -65,8 +67,18 @@ test('light/dark, color overrides and their removal invalidate even for identica
     delete theme.active.tokens[key];
     change();
   }
-  assert.deepEqual(snapshots.map(s => s.revision), [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(snapshots.map(s => s.revision), [1]);
   assert.ok(snapshots.every(s => s.dark));
+});
+
+test('snapshot falls back to the built-in font when no host font list is available', t => {
+  const { environment, theme, change } = fixture(t);
+  theme.fontFamilies.text = '';
+  change();
+  assert.equal(environment.getSnapshot().fontFamily, 'sans-serif');
+  delete theme.fontFamilies;
+  change();
+  assert.equal(environment.getSnapshot().fontFamily, 'sans-serif');
 });
 
 test('environment replacement revokes the old candidate before its decode rejects', async t => {

@@ -1,6 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createDiagramRenderer } from './diagram-renderer.js';
-import { createDiagramEnvironment, DIAGRAM_COLORS } from './diagram-environment.js';
+import { createDiagramEnvironment } from './diagram-environment.js';
+import { diagramConfig, isStyledDiagram } from './diagram-theme.js';
+import { finalizeDiagramSvg } from './diagram-svg.js';
 import { withDiagramWorkspace } from './diagram-workspace.js';
 import { createDiagramViewport } from './diagram-viewport.js';
 import { continuesStream, createDiagramSession, sameDiagramInput, shouldShowSource } from './diagram-session.js';
@@ -34,62 +36,28 @@ let mermaidModule;
 const EMPTY_SOURCE = Object.freeze({ status: 'source', input: null });
 const readEmpty = () => EMPTY_SOURCE;
 const noSubscribe = () => () => {};
-async function renderSvg({ code: source, environmentKey, environment, mount, measured }, isActive, signal) {
+async function renderSvg({ code: source, environmentKey, environment, mount }, isActive, signal) {
   const current = () => isActive() && environment.getSnapshot() === environmentKey;
   if (!current()) throw new Error('Obsolete diagram request');
-  mermaidModule ??= import('mermaid').then(m => m.default);
+  mermaidModule ??= import('mermaid').then(({ default: engine }) => {
+    // The built-in detectors are registered on first initialization.
+    engine.initialize({ startOnLoad: false });
+    return engine;
+  });
   const mermaid = await mermaidModule;
   if (!current()) throw new Error('Obsolete diagram request');
   return withDiagramWorkspace(mount, signal, async container => {
     if (!current() || !container.isConnected) throw new Error('Diagram is no longer mounted');
-    const palette = environmentKey;
-    // Resolve inherited theme variables on our mounted element, not on <html>.
-    // Mermaid's color parser cannot consume empty strings, light-dark(), or color().
-    const style = getComputedStyle(container);
-    const fontFamily = style.fontFamily || 'sans-serif';
-    measured.current = { environmentKey, fontFamily };
-    const canvas = document.createElement('canvas');
-    const context = canvas.getContext('2d', { colorSpace: 'srgb' });
-    const color = name => {
-      const value = style.getPropertyValue(name).trim();
-      if (!value || !context || !CSS.supports('color', value)) return undefined;
-      // Canvas resolves CSS colors to sRGB pixels without entering the app DOM.
-      // light-dark() is resolved by an inherited color property on the measuring element.
-      container.style.color = `var(${name})`;
-      const computed = getComputedStyle(container).color;
-      context.clearRect(0, 0, 1, 1);
-      context.fillStyle = computed;
-      context.fillRect(0, 0, 1, 1);
-      const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
-      return `rgba(${r}, ${g}, ${b}, ${a / 255})`;
-    };
-    const [bg, text, border] = DIAGRAM_COLORS.map(color);
-    const colors = bg && text && border ? { background: bg, primaryColor: bg, primaryTextColor: text, primaryBorderColor: border, secondaryColor: bg, tertiaryColor: bg, lineColor: text, textColor: text } : {};
-    mermaid.initialize({
-      startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true,
-      maxTextSize: 50000, maxEdges: 500, theme: bg && text && border ? 'base' : palette.dark ? 'dark' : 'default',
-      themeVariables: { darkMode: palette.dark, ...colors, fontFamily },
-      htmlLabels: false, flowchart: { htmlLabels: false },
-      secure: ['securityLevel', 'startOnLoad', 'maxTextSize', 'maxEdges', 'suppressErrorRendering', 'theme', 'themeVariables', 'flowchart', 'htmlLabels'],
-    });
-    const { svg } = await mermaid.render(`local-mm-${++serial}`, source, container);
+    let type;
+    try { type = mermaid.detectType(source); } catch { /* Let render report the actual syntax error. */ }
+    const config = diagramConfig({ type, dark: environmentKey.dark, fontFamily: environmentKey.fontFamily });
+    mermaid.initialize(config);
+    const result = await mermaid.render(`local-mm-${++serial}`, source, container);
     if (!current()) throw new Error('Obsolete diagram request');
-    // Give the static SVG explicit intrinsic dimensions. Mermaid's responsive
-    // width="100%" otherwise lets <img> fall back to browser default sizing.
-    const parsed = new DOMParser().parseFromString(svg, 'image/svg+xml');
-    const root = parsed.documentElement;
-    const viewBox = root.getAttribute('viewBox')?.trim().split(/[\s,]+/u).map(Number);
-    if (viewBox?.length === 4 && viewBox.every(Number.isFinite) && viewBox[2] > 0 && viewBox[3] > 0) {
-      root.setAttribute('width', String(viewBox[2]));
-      root.setAttribute('height', String(viewBox[3]));
-      root.style.removeProperty('max-width');
-      root.style.removeProperty('width');
-      root.style.removeProperty('height');
-    }
-    // Static image context keeps diagram scripts and callbacks out of app DOM.
-    return new XMLSerializer().serializeToString(root);
+    return finalizeDiagramSvg(result, config);
   });
 }
+
 const observeDiagram = createDiagramViewport(globalThis);
 const diagramRenderer = createDiagramRenderer({
   renderSvg, decodeImage,
@@ -232,7 +200,6 @@ function ZoomPreview({ url, t, id, onClose, onImageError, description }) {
 function MermaidDiagram({ source, streaming, environment, t, id, fallback }) {
   const environmentKey = useSyncExternalStore(environment.subscribe, environment.getSnapshot);
   const [workspace, mount] = useState(null);
-  const measured = useRef(null);
   const figure = useRef(null);
   const [session, setSession] = useState(null);
   const [enlarged, setEnlarged] = useState(false);
@@ -241,7 +208,7 @@ function MermaidDiagram({ source, streaming, environment, t, id, fallback }) {
   useLayoutEffect(() => {
     // Bind only the fence's mount callback and diagnostics, never a DOM node.
     const owner = createDiagramSession({ renderer: {
-      submit: (input, priority) => diagramRenderer.submit({ ...input, environment, mount, measured }, priority),
+      submit: (input, priority) => diagramRenderer.submit({ ...input, environment, mount }, priority),
     } });
     setSession(owner);
     return () => owner.dispose();
@@ -258,9 +225,8 @@ function MermaidDiagram({ source, streaming, environment, t, id, fallback }) {
   const reason = current?.reason === 'display' ? 'image-load' : current?.reason;
   useEffect(() => {
     if (!current || current.status === 'disposed') return;
-    const fontFamily = measured.current?.environmentKey === environmentKey ? measured.current.fontFamily : undefined;
     diagnostics.set(id, { state: current.status, type: source.split('\n', 1)[0],
-      characters: source.length, fontFamily, reason, message: current.message });
+      characters: source.length, fontFamily: environmentKey.fontFamily, reason, message: current.message });
     return () => diagnostics.delete(id);
   }, [current, id, source, environmentKey, reason]);
   const error = current?.status === 'error';
