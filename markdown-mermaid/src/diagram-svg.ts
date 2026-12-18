@@ -1,4 +1,4 @@
-import { PRIMARY_STROKE, isFlowchart, isStyledDiagram } from './diagram-theme.js';
+import { PRIMARY_STROKE, isFlowchart, isStyledDiagram, type DiagramConfig, type DiagramThemeVariables } from './diagram-theme.ts';
 
 // Mermaid 11.12's Sankey renderer uses d3's Tableau palette directly instead
 // of themeVariables. Map only those known defaults, leaving custom colors alone.
@@ -7,33 +7,37 @@ const SANKEY_DEFAULTS = [
   '#edc949', '#af7aa1', '#ff9da7', '#9c755f', '#bab0ab',
 ];
 
-function recolorSankey(root, theme) {
-  const fills = SANKEY_DEFAULTS.map((_, index) => theme[`cScale${index}`]);
-  const lines = SANKEY_DEFAULTS.map((_, index) => theme[`cScalePeer${index}`]);
+function recolorSankey(root: Element, theme: DiagramThemeVariables): void {
+  const fills = SANKEY_DEFAULTS.map((_, index) => theme[`cScale${index}`] as string | undefined);
+  const lines = SANKEY_DEFAULTS.map((_, index) => theme[`cScalePeer${index}`] as string | undefined);
   if (!fills.every(Boolean) || !lines.every(Boolean)) return;
-  const replacements = new Map(SANKEY_DEFAULTS.map((color, index) => [color, {
-    rect: fills[index], stop: lines[index],
-  }]));
-  for (const element of root.querySelectorAll('rect, stop')) {
+  const replacements = new Map<string, { rect: string; stop: string }>(
+    SANKEY_DEFAULTS.map((color, index): [string, { rect: string; stop: string }] => [color, {
+      rect: fills[index]!, stop: lines[index]!,
+    }]),
+  );
+  for (const element of root.querySelectorAll<SVGElement>('rect, stop')) {
+    const localName = element.localName;
+    if (localName !== 'rect' && localName !== 'stop') continue;
     for (const name of ['fill', 'stop-color']) {
       const value = element.getAttribute(name);
-      const replacement = value && replacements.get(value.trim().toLowerCase())?.[element.localName];
+      const replacement = value && replacements.get(value.trim().toLowerCase())?.[localName];
       if (replacement) element.setAttribute(name, replacement);
     }
   }
   if (theme.darkMode) {
-    for (const link of root.querySelectorAll('.links .link')) link.style.mixBlendMode = 'normal';
+    for (const link of root.querySelectorAll<SVGElement>('.links .link')) link.style.mixBlendMode = 'normal';
   }
 }
 
 // Mermaid 11.12 shortens point-ended paths by four user units. Extend the
 // shaft by two inside the marker, leaving two clear of the node. Preserve the
 // original marker references, orientations and linkStyle stroke colors.
-function openArrows(root) {
-  for (const marker of root.querySelectorAll('marker.marker[markerUnits="userSpaceOnUse"]')) {
+function openArrows(root: Element): void {
+  for (const marker of root.querySelectorAll<SVGElement>('marker.marker[markerUnits="userSpaceOnUse"]')) {
     const point = /-point(Start|End)(?:_|$)/u.exec(marker.id);
     if (!point) continue;
-    const path = marker.querySelector('path.arrowMarkerPath');
+    const path = marker.querySelector<SVGElement>('path.arrowMarkerPath');
     if (!path) continue;
     marker.setAttribute('viewBox', '0 0 16 16');
     marker.setAttribute('markerWidth', '16');
@@ -49,13 +53,16 @@ function openArrows(root) {
     path.style.strokeLinecap = 'round';
     path.style.strokeLinejoin = 'round';
   }
-  for (const markerPart of root.querySelectorAll('marker .arrowMarkerPath')) {
+  for (const markerPart of root.querySelectorAll<SVGElement>('marker .arrowMarkerPath')) {
     markerPart.style.strokeWidth = PRIMARY_STROKE;
   }
 }
 
 /** Work only on Mermaid's detached, sanitized SVG, never the host document. */
-export function finalizeDiagramSvg({ svg, diagramType }, config) {
+export function finalizeDiagramSvg(
+  { svg, diagramType }: { svg: string; diagramType: string },
+  config: DiagramConfig,
+): string {
   try {
     // C4's Mermaid 11.12 output uses xlink:href without declaring the prefix.
     // Add the standard namespace so XML parsing preserves its icons.
@@ -84,7 +91,7 @@ export function finalizeDiagramSvg({ svg, diagramType }, config) {
         canvas.setAttribute(name, String(box[index]));
       }
       canvas.setAttribute('rx', '10');
-      canvas.setAttribute('fill', config.themeVariables.background);
+      canvas.setAttribute('fill', config.themeVariables.background!);
       root.prepend(canvas);
       // Markers without markerUnits use the referencing stroke width as their
       // scale. Mermaid's class, ER, etc. markers therefore doubled when themed

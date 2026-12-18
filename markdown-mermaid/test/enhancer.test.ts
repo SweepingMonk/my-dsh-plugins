@@ -8,9 +8,13 @@ const bundle = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
 test('built client registers the expected lazy module and contains the chat contract', () => {
-  const registrations = [];
+  interface Registration {
+    id: string;
+    factory: (...args: unknown[]) => unknown;
+  }
+  const registrations: Registration[] = [];
   runInNewContext(bundle, {
-    window: { __ModuleLoader__: { load: registration => registrations.push(registration) } },
+    window: { __ModuleLoader__: { load: (registration: Registration) => registrations.push(registration) } },
   }, { timeout: 3000 });
   assert.equal(registrations.length, 1);
   assert.equal(registrations[0].id, pkg.name);

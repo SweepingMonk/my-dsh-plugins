@@ -66,7 +66,7 @@
 
 | 插件 | 工作目录 | 构建 | 测试 |
 | --- | --- | --- | --- |
-| Chat Mermaid | `markdown-mermaid/` | `node build.mjs` 生成 `client.js` | `node --check client.js`；`node --test --test-timeout=5000 test/*.test.mjs` |
+| Chat Mermaid | `markdown-mermaid/` | `node build.mjs` 生成 `client.js` | `npm run typecheck`；`node --check client.js`；`node --test --test-timeout=5000 test/*.test.ts` |
 | Chat SVG | `markdown-svg/` | `node build.mjs` 生成 `client.js` | `node --check client.js`；`node --test --test-timeout=5000 test/*.test.mjs` |
 | Exa web search | `web-search-exa/` | 无构建步骤 | `node --check index.js`，仅语法检查，尚无行为测试 |
 | OpenCode console reasoning | `opencode-console-reasoning/` | 无构建步骤 | `node --check index.js`；`node --test --test-timeout=5000 test/*.test.mjs` |

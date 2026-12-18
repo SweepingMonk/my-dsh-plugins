@@ -30,7 +30,7 @@ function findChrome() {
   return candidates.find(existsSync);
 }
 
-function decodeHtml(text) {
+function decodeHtml(text: string): string {
   return text.replaceAll('&amp;', '&').replaceAll('&lt;', '<').replaceAll('&gt;', '>')
     .replaceAll('&quot;', '"').replaceAll('&#39;', "'");
 }
@@ -41,10 +41,11 @@ test('real Mermaid initializes once per diagram type and UI environment', {
   timeout: 60000,
   skip: chromePath ? false : 'Chrome not found; set CHROME_PATH to run the browser smoke test',
 }, async () => {
+  assert.ok(chromePath, 'Chrome not found; set CHROME_PATH to run the browser smoke test');
   const temporaryDirectory = await mkdtemp(join(tmpdir(), 'markdown-mermaid-adapter-'));
   try {
     const runnerSource = `
-      import { renderSvg } from '../src/diagram-mermaid.js';
+      import { renderSvg } from '../src/diagram-mermaid.ts';
 
       const report = { checks: [], errors: [] };
       const check = (name, pass, detail = '') => report.checks.push({ name, pass: Boolean(pass), detail });
@@ -175,7 +176,12 @@ test('real Mermaid initializes once per diagram type and UI environment', {
     const match = stdout.match(/<pre id="report">([\s\S]*?)<\/pre>/u);
     assert.ok(match, `Chrome produced no report. stderr tail: ${stderr.slice(-500)}`);
     assert.ok(/<body[^>]*data-done="true"/u.test(stdout), 'browser adapter test did not finish');
-    const report = JSON.parse(decodeHtml(match[1]));
+    interface AdapterCheck {
+      name: string;
+      pass: boolean;
+      detail: string;
+    }
+    const report = JSON.parse(decodeHtml(match[1])) as { checks: AdapterCheck[]; errors: unknown[] };
     assert.deepEqual(report.errors, []);
     assert.ok(report.checks.length > 0, 'adapter test recorded no checks');
     assert.deepEqual(report.checks.filter(check => !check.pass), []);

@@ -1,9 +1,110 @@
 // Mermaid 11.12.0 uses theme variables, per-diagram config, and sometimes its
 // own hard-coded styles. Keep the palette here; diagram-specific mappings below
 // translate it into the hooks that each built-in renderer actually reads.
+import type { MermaidConfig } from 'mermaid';
+
 export const PRIMARY_STROKE = '2px';
 
-const light = {
+interface ColorPair {
+  fill: string;
+  line: string;
+}
+
+interface Palette {
+  canvas: string;
+  surface: string;
+  surfaceAlt: string;
+  ink: string;
+  inkMuted: string;
+  line: string;
+  grid: string;
+  support: string;
+  supportLine: string;
+  supportInk: string;
+  categories: ColorPair[];
+}
+
+interface RadarThemeVariables {
+  axisColor: string;
+  axisStrokeWidth: number;
+  axisLabelFontSize: number;
+  curveOpacity: number;
+  curveStrokeWidth: number;
+  graticuleColor: string;
+  graticuleStrokeWidth: number;
+  graticuleOpacity: number;
+  legendBoxSize: number;
+  legendFontSize: number;
+}
+
+interface TreemapThemeVariables {
+  sectionStrokeColor: string;
+  sectionStrokeWidth: string;
+  sectionFillColor: string;
+  leafStrokeColor: string;
+  leafStrokeWidth: string;
+  leafFillColor: string;
+  labelColor: string;
+  valueColor: string;
+  titleColor: string;
+  labelFontSize: string;
+  valueFontSize: string;
+  titleFontSize: string;
+}
+
+interface PacketThemeVariables {
+  startByteColor: string;
+  endByteColor: string;
+  labelColor: string;
+  titleColor: string;
+  blockStrokeColor: string;
+  blockStrokeWidth: string;
+  blockFillColor: string;
+  labelFontSize: string;
+  byteFontSize: string;
+  titleFontSize: string;
+}
+
+export interface DiagramThemeVariables {
+  [key: string]: unknown;
+  darkMode: boolean;
+  fontFamily: string;
+  background?: string;
+  radar?: RadarThemeVariables;
+  treemap?: TreemapThemeVariables;
+  packet?: PacketThemeVariables;
+}
+
+export interface DiagramConfig extends MermaidConfig {
+  startOnLoad: false;
+  securityLevel: 'strict';
+  suppressErrorRendering: true;
+  maxTextSize: number;
+  maxEdges: number;
+  secure: string[];
+  theme: 'base' | 'default' | 'dark';
+  themeVariables: DiagramThemeVariables;
+  fontFamily?: string;
+  htmlLabels: false;
+  flowchart: { htmlLabels: false; diagramPadding?: number };
+  themeCSS?: string;
+  c4?: NonNullable<MermaidConfig['c4']> & Record<string, unknown>;
+  journey?: NonNullable<MermaidConfig['journey']> & {
+    actorColours: string[];
+    sectionFills: string[];
+    sectionColours: string[];
+    titleColor: string;
+    titleFontFamily: string;
+    taskFontFamily: string;
+  };
+  timeline?: NonNullable<MermaidConfig['timeline']> & {
+    taskFontFamily: string;
+    titleFontFamily: string;
+    titleColor: string;
+  };
+}
+
+const light: Palette = {
   canvas: '#F5F4EF', surface: '#EDECE8', surfaceAlt: '#E7E6DF',
   ink: '#30332F', inkMuted: '#6A6F68', line: '#78869B', grid: '#DAD8D0',
   support: '#E5EEE9', supportLine: '#479089', supportInk: '#345F59',
@@ -17,7 +118,7 @@ const light = {
   ],
 };
 
-const dark = {
+const dark: Palette = {
   canvas: '#0F172A', surface: '#1E293B', surfaceAlt: '#172437',
   ink: '#E2E8F0', inkMuted: '#A6B2C1', line: '#71849C', grid: '#2A3B50',
   support: '#183536', supportLine: '#4D9D98', supportInk: '#A6DCD4',
@@ -31,13 +132,15 @@ const dark = {
   ],
 };
 
-const FLOW_TYPES = new Set(['flowchart', 'flowchart-v2', 'flowchart-elk']);
+const FLOW_TYPES = new Set<string>(['flowchart', 'flowchart-v2', 'flowchart-elk']);
 
-export function isFlowchart(type) { return FLOW_TYPES.has(type); }
+export function isFlowchart(type: string | undefined): boolean {
+  return type !== undefined && FLOW_TYPES.has(type);
+}
 
-function makeTheme(p, isDark, fontFamily) {
+function makeTheme(p: Palette, isDark: boolean, fontFamily: string): DiagramThemeVariables {
   const c = p.categories;
-  const v = {
+  const v: DiagramThemeVariables = {
     darkMode: isDark, fontFamily, fontSize: '16px',
     background: p.canvas, mainBkg: p.surface,
     primaryColor: p.surface, secondaryColor: p.support, tertiaryColor: p.surfaceAlt,
@@ -142,14 +245,14 @@ const C4_FONT_PREFIXES = [
   'component_queue', 'external_component_queue',
 ];
 
-function c4Colors(p) {
+function c4Colors(p: Palette): Record<string, string> {
   const c = p.categories;
   const colors = {
     person: c[0], system: c[0], system_db: c[0], system_queue: c[0],
     container: c[1], container_db: c[1], container_queue: c[1],
     component: c[2], component_db: c[2], component_queue: c[2],
   };
-  const result = {};
+  const result: Record<string, string> = {};
   for (const [name, { fill, line }] of Object.entries(colors)) {
     result[`${name}_bg_color`] = fill;
     result[`${name}_border_color`] = line;
@@ -159,17 +262,17 @@ function c4Colors(p) {
   return result;
 }
 
-function c4Config(p, fontFamily) {
+function c4Config(p: Palette, fontFamily: string): Record<string, string> {
   const result = c4Colors(p);
   for (const prefix of C4_FONT_PREFIXES) result[`${prefix}FontFamily`] = fontFamily;
   return result;
 }
 
-function flowConfig() {
+function flowConfig(): Partial<DiagramConfig> {
   return { flowchart: { htmlLabels: false, diagramPadding: 20 } };
 }
 
-function journeyConfig(p, fontFamily) {
+function journeyConfig(p: Palette, fontFamily: string): Partial<DiagramConfig> {
   const c = p.categories;
   return {
     journey: {
@@ -181,15 +284,15 @@ function journeyConfig(p, fontFamily) {
   };
 }
 
-function timelineConfig(p, fontFamily) {
+function timelineConfig(p: Palette, fontFamily: string): Partial<DiagramConfig> {
   return { timeline: { taskFontFamily: fontFamily, titleFontFamily: fontFamily, titleColor: p.ink } };
 }
 
-function c4ThemeConfig(p, fontFamily) {
+function c4ThemeConfig(p: Palette, fontFamily: string): Partial<DiagramConfig> {
   return { c4: c4Config(p, fontFamily) };
 }
 
-function sharedCSS(p) {
+function sharedCSS(p: Palette): string {
   return `
     .node rect:not(.background),
     .node circle,
@@ -209,7 +312,7 @@ function sharedCSS(p) {
   `;
 }
 
-function flowCSS() {
+function flowCSS(): string {
   return `
     .node > .label-container:not(g),
     .node > circle,
@@ -223,7 +326,7 @@ function flowCSS() {
   `;
 }
 
-function sequenceCSS() {
+function sequenceCSS(): string {
   return `
     rect.actor, rect.note, polygon.labelBox, line.messageLine0, line.messageLine1 {
       stroke-width: ${PRIMARY_STROKE};
@@ -231,7 +334,7 @@ function sequenceCSS() {
   `;
 }
 
-function classCSS() {
+function classCSS(): string {
   return `
     .divider, g.classGroup line, .composition, .dependency, .extension, .aggregation, .lollipop {
       stroke-width: ${PRIMARY_STROKE};
@@ -239,7 +342,7 @@ function classCSS() {
   `;
 }
 
-function stateCSS() {
+function stateCSS(): string {
   return `
     .statediagram-note rect, .statediagram-cluster rect { stroke-width: ${PRIMARY_STROKE}; }
     .node circle.state-end, .end-state-inner { stroke-width: ${PRIMARY_STROKE}; }
@@ -247,7 +350,7 @@ function stateCSS() {
   `;
 }
 
-function erCSS(p) {
+function erCSS(p: Palette): string {
   return `
     .relationshipLine { stroke-width: ${PRIMARY_STROKE}; }
     .marker { stroke-width: ${PRIMARY_STROKE}; }
@@ -257,20 +360,20 @@ function erCSS(p) {
   `;
 }
 
-function requirementCSS() {
+function requirementCSS(): string {
   return `
     .marker { stroke-width: ${PRIMARY_STROKE}; }
   `;
 }
 
-function ganttCSS(p) {
+function ganttCSS(p: Palette): string {
   return `
     .grid .tick line { stroke: ${p.grid}; }
     .grid path { stroke: ${p.grid}; }
   `;
 }
 
-function journeyCSS(p) {
+function journeyCSS(p: Palette): string {
   const c = p.categories;
   let css = `
     rect.task, rect.journey-section { stroke: ${p.line}; stroke-width: ${PRIMARY_STROKE}; }
@@ -289,7 +392,7 @@ function journeyCSS(p) {
   return css;
 }
 
-function c4CSS(p) {
+function c4CSS(p: Palette): string {
   return `
     text { fill: ${p.ink}; }
     rect, path { stroke-width: ${PRIMARY_STROKE}; }
@@ -298,7 +401,7 @@ function c4CSS(p) {
   `;
 }
 
-function timelineCSS(p) {
+function timelineCSS(p: Palette): string {
   return `
     line[class^="node-line-"] { stroke-width: ${PRIMARY_STROKE}; }
     line[marker-end] { stroke: ${p.line}; stroke-width: ${PRIMARY_STROKE}; }
@@ -306,7 +409,7 @@ function timelineCSS(p) {
   `;
 }
 
-function mindmapCSS(p) {
+function mindmapCSS(p: Palette): string {
   const c = p.categories;
   let css = '';
   for (let i = -1; i <= 10; i += 1) {
@@ -322,7 +425,7 @@ function mindmapCSS(p) {
   return css;
 }
 
-function radarCSS(p) {
+function radarCSS(p: Palette): string {
   let css = `.radarGraticule { fill: none; stroke: ${p.grid}; stroke-width: 1px; }\n`;
   p.categories.forEach(({ fill, line }, i) => {
     css += `
@@ -333,7 +436,7 @@ function radarCSS(p) {
   return css;
 }
 
-function kanbanCSS(p) {
+function kanbanCSS(p: Palette): string {
   let css = '';
   p.categories.forEach(({ fill, line }, i) => {
     css += `
@@ -345,7 +448,7 @@ function kanbanCSS(p) {
   return css;
 }
 
-function gitGraphCSS(p) {
+function gitGraphCSS(p: Palette): string {
   let css = `
     .branch, .arrow { stroke-width: ${PRIMARY_STROKE}; }
   `;
@@ -355,19 +458,25 @@ function gitGraphCSS(p) {
   return css;
 }
 
-function treemapCSS(p) {
+function treemapCSS(p: Palette): string {
   return `
     .treemapLeaf, .treemapSection { stroke: ${p.line}; stroke-width: ${PRIMARY_STROKE}; }
   `;
 }
 
-function recipe(types, styles = {}) {
+interface DiagramStyle {
+  config?: (palette: Palette, fontFamily: string) => Partial<DiagramConfig>;
+  css?: (palette: Palette) => string;
+  secure?: string[];
+}
+
+function recipe(types: string[], styles: DiagramStyle = {}): [string, DiagramStyle][] {
   return types.map(type => [type, styles]);
 }
 
 // One place per type for the hooks beyond shared theme variables and CSS.
 // Keys also define which detectors receive the built-in look.
-const DIAGRAM_RECIPES = new Map([
+const DIAGRAM_RECIPES = new Map<string, DiagramStyle>([
   ...recipe([...FLOW_TYPES], { config: flowConfig, css: flowCSS }),
   ...recipe(['block'], { css: flowCSS }),
   ...recipe(['sequence'], { css: sequenceCSS }),
@@ -388,14 +497,20 @@ const DIAGRAM_RECIPES = new Map([
   ...recipe(['pie', 'quadrantChart', 'sankey', 'xychart', 'packet', 'architecture', 'info'], {}),
 ]);
 
-export const STYLED_TYPES = new Set(DIAGRAM_RECIPES.keys());
+export const STYLED_TYPES = new Set<string>(DIAGRAM_RECIPES.keys());
 
-export function isStyledDiagram(type) {
-  return DIAGRAM_RECIPES.has(type);
+export function isStyledDiagram(type: string | undefined): boolean {
+  return type !== undefined && DIAGRAM_RECIPES.has(type);
 }
 
-export function diagramConfig({ type, dark: darkMode, fontFamily }) {
-  const style = DIAGRAM_RECIPES.get(type);
+export interface DiagramConfigOptions {
+  type: string | undefined;
+  dark: boolean;
+  fontFamily: string;
+}
+
+export function diagramConfig({ type, dark: darkMode, fontFamily }: DiagramConfigOptions): DiagramConfig {
+  const style = type === undefined ? undefined : DIAGRAM_RECIPES.get(type);
   const secure = ['securityLevel', 'startOnLoad', 'maxTextSize', 'maxEdges', 'suppressErrorRendering',
     'theme', 'themeVariables', 'flowchart', 'htmlLabels'];
   if (style) secure.push('themeCSS', 'fontFamily', ...(style.secure ?? []));

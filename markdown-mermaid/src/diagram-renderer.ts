@@ -17,19 +17,62 @@
  * lease transfers URL ownership to its consumer: cancel() cannot revoke it;
  * release() revokes it at most once (even if the revoke adapter throws).
  */
-export function createDiagramRenderer({ renderSvg, createImageUrl, revokeImageUrl, decodeImage, yieldToMain }) {
-  const waiting = new Set();
-  const rank = { live: 0, visible: 1, nearby: 2 };
+export type DiagramPriority = 'live' | 'visible' | 'nearby';
+
+export interface DiagramArtifact {
+  readonly value: string;
+  release(): void;
+}
+
+export type DiagramResult =
+  | { status: 'cancelled' }
+  | { status: 'ready'; artifact: DiagramArtifact }
+  | { status: 'error'; reason?: 'display'; error: unknown };
+
+export interface DiagramTask {
+  setPriority(priority: DiagramPriority): void;
+  cancelIfQueued(): boolean;
+  cancel(): void;
+  result: Promise<DiagramResult>;
+}
+
+export interface DiagramRendererDependencies<Request> {
+  renderSvg(
+    request: Request,
+    isActive: () => boolean,
+    signal: AbortSignal,
+  ): string | undefined | Promise<string | undefined>;
+  createImageUrl(svg: string): string;
+  revokeImageUrl(url: string): void;
+  decodeImage?(url: string): Promise<unknown> | void;
+  yieldToMain?(): Promise<unknown>;
+}
+
+export interface DiagramRenderer<Request> {
+  submit(request: Request, priority?: DiagramPriority): DiagramTask;
+}
+
+interface QueueEntry {
+  priority: DiagramPriority;
+  run(): Promise<void>;
+}
+
+export function createDiagramRenderer<Request>(
+  { renderSvg, createImageUrl, revokeImageUrl, decodeImage, yieldToMain }: DiagramRendererDependencies<Request>,
+): DiagramRenderer<Request> {
+  const waiting = new Set<QueueEntry>();
+  const rank: Record<DiagramPriority, number> = { live: 0, visible: 1, nearby: 2 };
   let busy = false;
 
-  async function drain() {
+  async function drain(): Promise<void> {
     while (waiting.size) {
       // Re-select after yielding: the reader may have scrolled or switched chats.
-      let next;
+      let next: QueueEntry | undefined;
       for (const entry of waiting) {
         if (!next || rank[entry.priority] < rank[next.priority]) next = entry;
         if (next.priority === 'live') break;
       }
+      if (!next) break;
       waiting.delete(next);
       // Cancellation settles the consumer early, never the engine slot.
       await next.run();
@@ -46,30 +89,30 @@ export function createDiagramRenderer({ renderSvg, createImageUrl, revokeImageUr
   }
 
   return {
-    submit(request, priority = 'visible') {
+    submit(request: Request, priority: DiagramPriority = 'visible'): DiagramTask {
       let settled = false;
-      let candidate = null;
-      let controller;
-      let resolveResult;
-      const result = new Promise(resolve => { resolveResult = resolve; });
+      let candidate: DiagramArtifact | null = null;
+      let controller: AbortController | null = null;
+      let resolveResult!: (outcome: DiagramResult) => void;
+      const result = new Promise<DiagramResult>(resolve => { resolveResult = resolve; });
       const isActive = () => !settled;
-      const finish = outcome => {
+      const finish = (outcome: DiagramResult): void => {
         if (settled) return;
         settled = true;
         resolveResult(outcome);
       };
 
-      const fail = error => finish({
+      const fail = (error: unknown): void => finish({
         status: 'error',
         error: error instanceof Error
           ? error
           : new Error(typeof error === 'string' ? error : 'Diagram rendering failed', { cause: error }),
       });
 
-      const prepare = async svg => {
+      const prepare = async (svg: string): Promise<void> => {
         const value = createImageUrl(svg);
         let released = false;
-        const artifact = Object.freeze({
+        const artifact: DiagramArtifact = Object.freeze({
           value,
           release() {
             if (released) return;
@@ -93,12 +136,12 @@ export function createDiagramRenderer({ renderSvg, createImageUrl, revokeImageUr
         finish({ status: 'ready', artifact });
       };
 
-      const run = async () => {
+      const run = async (): Promise<void> => {
         try {
           controller = new AbortController();
           const svg = await renderSvg(request, isActive, controller.signal);
           // Never await image decoding in drain().
-          if (isActive()) void prepare(svg).catch(fail);
+          if (isActive() && svg !== undefined) void prepare(svg).catch(fail);
         } catch (error) {
           fail(error);
         } finally {
@@ -106,20 +149,20 @@ export function createDiagramRenderer({ renderSvg, createImageUrl, revokeImageUr
         }
       };
 
-      const entry = { priority, run };
+      const entry: QueueEntry = { priority, run };
       waiting.add(entry);
       if (!busy) {
         busy = true;
         queueMicrotask(drain);
       }
       return {
-        setPriority(value) { entry.priority = value; },
-        cancelIfQueued() {
+        setPriority(value: DiagramPriority): void { entry.priority = value; },
+        cancelIfQueued(): boolean {
           if (!waiting.delete(entry)) return false;
           finish({ status: 'cancelled' });
           return true;
         },
-        cancel() {
+        cancel(): void {
           waiting.delete(entry);
           finish({ status: 'cancelled' });
           controller?.abort();

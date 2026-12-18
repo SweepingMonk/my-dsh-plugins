@@ -1,33 +1,44 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDiagramRenderer } from '../src/diagram-renderer.js';
-import { createDiagramSession } from '../src/diagram-session.js';
-import { withDiagramWorkspace } from '../src/diagram-workspace.js';
+import { createDiagramRenderer, type DiagramTask } from '../src/diagram-renderer.ts';
+import { createDiagramSession } from '../src/diagram-session.ts';
+import { withDiagramWorkspace, type DiagramWorkspaceTicket } from '../src/diagram-workspace.ts';
 
 // Acknowledge React's commit and ref cleanup explicitly. No DOM geometry or timers.
+type TestNode = Record<string, never>;
+
 function fence() {
-  const requested = Promise.withResolvers();
-  const closing = Promise.withResolvers();
-  const node = {};
+  const requested = Promise.withResolvers<DiagramWorkspaceTicket<TestNode>>();
+  const closing = Promise.withResolvers<void>();
+  const node: TestNode = {};
   return {
     node, requested: requested.promise, closing: closing.promise,
-    mount(ticket) {
+    mount(ticket: DiagramWorkspaceTicket<TestNode> | null) {
       if (ticket) requested.resolve(ticket);
       else closing.resolve();
     },
   };
 }
 
-function queue(render, decodeImage) {
-  return createDiagramRenderer({
+function queue(
+  render: (node: TestNode) => string | Promise<string>,
+  decodeImage?: (url: string) => Promise<unknown> | void,
+) {
+  return createDiagramRenderer<{ mount: (ticket: DiagramWorkspaceTicket<TestNode> | null) => void }>({
     renderSvg: (request, active, signal) => withDiagramWorkspace(request.mount, signal, render),
     createImageUrl: svg => `blob:${svg}`, revokeImageUrl() {}, decodeImage,
   });
 }
 
+async function readyArtifact(task: DiagramTask) {
+  const result = await task.result;
+  assert.equal(result.status, 'ready');
+  return result.artifact;
+}
+
 test('unmount before ref commit unblocks the next fence and ignores a late attach', async () => {
   const a = fence(), b = fence();
-  const calls = [];
+  const calls: TestNode[] = [];
   const renderer = queue(node => { calls.push(node); return 'b'; });
   const session = createDiagramSession({ renderer: {
     submit: (input, priority) => renderer.submit({ ...input, mount: a.mount }, priority),
@@ -44,11 +55,11 @@ test('unmount before ref commit unblocks the next fence and ignores a late attac
   second.ref(b.node);
   await b.closing;
   second.ref(null);
-  const result = await next.result;
-  assert.equal(result.artifact.value, 'blob:b');
+  const artifact = await readyArtifact(next);
+  assert.equal(artifact.value, 'blob:b');
   assert.equal(calls.length, 1);
   assert.strictEqual(calls[0], b.node);
-  result.artifact.release();
+  artifact.release();
 });
 
 test('cancel after commit but before engine entry never runs the engine', async () => {
@@ -65,9 +76,9 @@ test('cancel after commit but before engine entry never runs the engine', async 
 
 test('unmount during a render releases its consumer but not the running engine slot', async () => {
   const a = fence(), b = fence();
-  const running = Promise.withResolvers();
-  const gate = Promise.withResolvers();
-  const order = [];
+  const running = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<string>();
+  const order: string[] = [];
   const renderer = queue(node => {
     if (node === b.node) return 'b';
     running.resolve();
@@ -89,16 +100,16 @@ test('unmount during a render releases its consumer but not the running engine s
   second.ref(b.node);
   await b.closing;
   second.ref(null);
-  (await next.result).artifact.release();
+  (await readyArtifact(next)).release();
 });
 
 test('wait for ref cleanup before decode or admitting another workspace, including on failure', async () => {
   const a = fence(), b = fence();
-  const order = [];
+  const order: string[] = [];
   const renderer = queue(node => {
     if (node === a.node) throw new Error('bad diagram');
     return 'b';
-  }, () => order.push('decode b'));
+  }, () => { order.push('decode b'); });
   const first = renderer.submit(a);
   const next = renderer.submit(b);
   const ticket = await a.requested;
@@ -106,13 +117,16 @@ test('wait for ref cleanup before decode or admitting another workspace, includi
   await a.closing;
   assert.equal(next.cancelIfQueued(), true);
   ticket.ref(null);
-  assert.equal((await first.result).error.message, 'bad diagram');
+  const failed = await first.result;
+  assert.equal(failed.status, 'error');
+  assert.ok(failed.error instanceof Error);
+  assert.equal(failed.error.message, 'bad diagram');
   const retry = renderer.submit(b);
   const second = await b.requested;
   second.ref(b.node);
   await b.closing;
   assert.deepEqual(order, []);
   second.ref(null);
-  (await retry.result).artifact.release();
+  (await readyArtifact(retry)).release();
   assert.deepEqual(order, ['decode b']);
 });

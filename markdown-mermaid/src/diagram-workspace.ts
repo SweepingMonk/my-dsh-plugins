@@ -2,15 +2,24 @@
  * mount(ticket) asks React to render a temporary sibling; its ref acknowledges
  * the commit. Cancellation can skip that wait, never an engine already running.
  */
-export async function withDiagramWorkspace(mount, signal, render) {
+export interface DiagramWorkspaceTicket<Node = HTMLElement> {
+  ref(element: Node | null): void;
+}
+
+export async function withDiagramWorkspace<Node = HTMLElement, Result = unknown>(
+  mount: (ticket: DiagramWorkspaceTicket<Node> | null) => void,
+  signal: AbortSignal,
+  render: (node: Node) => Result | Promise<Result>,
+): Promise<Result | undefined> {
   if (signal.aborted) return;
-  let attach, detach;
-  const attached = new Promise(resolve => { attach = resolve; });
-  const detached = new Promise(resolve => { detach = resolve; });
-  let node = null;
+  let attach!: () => void;
+  let detach!: () => void;
+  const attached = new Promise<void>(resolve => { attach = resolve; });
+  const detached = new Promise<void>(resolve => { detach = resolve; });
+  let node: Node | null = null;
   let closing = false;
-  const ticket = {
-    ref(element) {
+  const ticket: DiagramWorkspaceTicket<Node> = {
+    ref(element: Node | null) {
       node = element;
       if (element) attach();
       else if (closing) detach();

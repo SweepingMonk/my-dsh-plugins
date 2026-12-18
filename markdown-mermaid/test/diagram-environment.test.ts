@@ -1,17 +1,25 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { createDiagramEnvironment } from '../src/diagram-environment.js';
-import { createDiagramRenderer } from '../src/diagram-renderer.js';
-import { createDiagramSession } from '../src/diagram-session.js';
+import test, { type TestContext } from 'node:test';
+import { createDiagramEnvironment, type DiagramEnvironmentSnapshot } from '../src/diagram-environment.ts';
+import { createDiagramRenderer } from '../src/diagram-renderer.ts';
+import { createDiagramSession, type DiagramInput } from '../src/diagram-session.ts';
+import { snapshotOf } from './helpers.ts';
 
-function fixture(t) {
-  const theme = {
+interface ThemeFixture {
+  active: { colorScheme: string; tokens: Record<string, string> };
+  fontFamilies: { text: string; code: string; terminal: string };
+  fontSizes: { text: number; code: number; terminal: number };
+  revision: number;
+}
+
+function fixture(t: TestContext) {
+  const theme: ThemeFixture = {
     active: { colorScheme: 'light', tokens: {} },
     fontFamilies: { text: 'sans', code: '', terminal: '' },
     fontSizes: { text: 14, code: 11, terminal: 13 },
     revision: 1,
   };
-  const subscriptions = new Set();
+  const subscriptions = new Set<(theme: ThemeFixture) => void>();
   const environment = createDiagramEnvironment({
     getSnapshot: () => theme,
     subscribe(notify) { subscriptions.add(notify); return () => subscriptions.delete(notify); },
@@ -56,7 +64,7 @@ test('one shared subscription ignores unrelated settings and detaches on disposa
 
 test('light/dark invalidates while host color token overrides no longer do', t => {
   const { environment, theme, change } = fixture(t);
-  const snapshots = [];
+  const snapshots: DiagramEnvironmentSnapshot[] = [];
   environment.subscribe(() => snapshots.push(environment.getSnapshot()));
   theme.active.colorScheme = 'dark';
   change();
@@ -76,18 +84,18 @@ test('snapshot falls back to the built-in font when no host font list is availab
   theme.fontFamilies.text = '';
   change();
   assert.equal(environment.getSnapshot().fontFamily, 'sans-serif');
-  delete theme.fontFamilies;
+  delete (theme as Partial<ThemeFixture>).fontFamilies;
   change();
   assert.equal(environment.getSnapshot().fontFamily, 'sans-serif');
 });
 
 test('environment replacement revokes the old candidate before its decode rejects', async t => {
   const { environment, theme, change } = fixture(t);
-  const started = Promise.withResolvers();
-  const gate = Promise.withResolvers();
-  const revoked = [];
-  const renderer = createDiagramRenderer({
-    renderSvg: input => input.environmentKey.revision,
+  const started = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const revoked: string[] = [];
+  const renderer = createDiagramRenderer<DiagramInput<DiagramEnvironmentSnapshot>>({
+    renderSvg: input => String(input.environmentKey.revision),
     createImageUrl: n => `blob:${n}`,
     revokeImageUrl: url => revoked.push(url),
     decodeImage(url) {
@@ -109,7 +117,7 @@ test('environment replacement revokes the old candidate before its decode reject
   await submit();
   gate.reject(new Error('late decode failure'));
   await gate.promise.catch(() => {});
-  assert.equal(session.getSnapshot().artifact.value, 'blob:1');
+  assert.equal(snapshotOf(session).artifact.value, 'blob:1');
   stop();
   session.dispose();
   assert.deepEqual(revoked, ['blob:0', 'blob:1']);

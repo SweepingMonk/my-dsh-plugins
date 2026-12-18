@@ -31,7 +31,7 @@ function findChrome() {
   return candidates.find(existsSync);
 }
 
-function decodeHtml(text) {
+function decodeHtml(text: string): string {
   return text.replaceAll('&amp;', '&').replaceAll('&lt;', '<').replaceAll('&gt;', '>')
     .replaceAll('&quot;', '"').replaceAll('&#39;', "'");
 }
@@ -42,6 +42,7 @@ test('real Chrome renders and finalizes every example in light and dark', {
   timeout: 60000,
   skip: chromePath ? false : 'Chrome not found; set CHROME_PATH to run the browser smoke test',
 }, async t => {
+  assert.ok(chromePath, 'Chrome not found; set CHROME_PATH to run the browser smoke test');
   const markdown = await readFile(join(packageDir, 'example.md'), 'utf8');
   const samples = [...markdown.matchAll(/```mermaid\n([\s\S]*?)```/g)]
     .map(match => match[1].trim())
@@ -51,8 +52,8 @@ test('real Chrome renders and finalizes every example in light and dark', {
   const temporaryDirectory = await mkdtemp(join(tmpdir(), 'markdown-mermaid-smoke-'));
   try {
     const runnerSource = `
-      import { diagramConfig } from '../src/diagram-theme.js';
-      import { finalizeDiagramSvg } from '../src/diagram-svg.js';
+      import { diagramConfig } from '../src/diagram-theme.ts';
+      import { finalizeDiagramSvg } from '../src/diagram-svg.ts';
 
       const samples = ${JSON.stringify(samples)};
       const fontFamily = ${JSON.stringify(fontFamily)};
@@ -124,7 +125,20 @@ test('real Chrome renders and finalizes every example in light and dark', {
     const match = stdout.match(/<pre id="report">([\s\S]*?)<\/pre>/u);
     assert.ok(match, `Chrome produced no report. stderr tail: ${stderr.slice(-500)}`);
     assert.ok(/<body[^>]*data-done="true"/u.test(stdout), 'browser smoke test did not finish');
-    const report = JSON.parse(decodeHtml(match[1]));
+    interface SvgReportResult {
+      dark: boolean;
+      type: string;
+      index: number;
+      unchanged: boolean;
+      hasCanvas: boolean;
+      intrinsic: boolean;
+      fonts: string[];
+      markers: (string | null)[];
+    }
+    const report = JSON.parse(decodeHtml(match[1])) as {
+      results: SvgReportResult[];
+      errors: unknown[];
+    };
     assert.deepEqual(report.errors, []);
     assert.equal(report.results.length, samples.length * 2);
 

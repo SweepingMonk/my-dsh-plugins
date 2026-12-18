@@ -1,23 +1,57 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import mermaid from 'mermaid';
-import { diagramConfig, isFlowchart, isStyledDiagram, STYLED_TYPES } from '../src/diagram-theme.js';
+import {
+  diagramConfig,
+  isFlowchart,
+  isStyledDiagram,
+  STYLED_TYPES,
+  type DiagramConfig,
+} from '../src/diagram-theme.ts';
 
 // Exercise the pinned engine's detectors, config merging and parser. Node
 // cannot measure text or render SVG; real browser checks live outside these tests.
 mermaid.initialize({ startOnLoad: false });
 const fontFamily = '"PingFang SC", sans-serif';
 
-function config(type, dark = false) {
-  return diagramConfig({ type, dark, fontFamily });
+interface FlowchartTestConfig {
+  [key: string]: unknown;
+  htmlLabels: boolean;
+  diagramPadding: number;
 }
 
-async function parse(source, dark = false) {
+type StyledThemeVariables = NonNullable<DiagramConfig['themeVariables']> & {
+  background: string;
+  radar: NonNullable<NonNullable<DiagramConfig['themeVariables']>['radar']>;
+  packet: NonNullable<NonNullable<DiagramConfig['themeVariables']>['packet']>;
+  treemap: NonNullable<NonNullable<DiagramConfig['themeVariables']>['treemap']>;
+};
+
+interface StyledTestConfig extends Omit<
+  DiagramConfig,
+  'theme' | 'themeVariables' | 'themeCSS' | 'flowchart'
+> {
+  theme: 'base';
+  themeVariables: StyledThemeVariables;
+  themeCSS: string;
+  flowchart: FlowchartTestConfig;
+}
+
+interface ParsedTestConfig extends StyledTestConfig {
+  journey: NonNullable<StyledTestConfig['journey']>;
+  timeline: NonNullable<StyledTestConfig['timeline']>;
+}
+
+function config(type: string, dark = false): StyledTestConfig {
+  return diagramConfig({ type, dark, fontFamily }) as StyledTestConfig;
+}
+
+async function parse(source: string, dark = false): Promise<ParsedTestConfig> {
   const type = mermaid.detectType(source);
   mermaid.initialize(config(type, dark));
   const { diagramType } = await mermaid.parse(source);
   assert.equal(isFlowchart(type), isFlowchart(diagramType));
-  return mermaid.mermaidAPI.getConfig();
+  return mermaid.mermaidAPI.getConfig() as ParsedTestConfig;
 }
 
 const detectors = [
@@ -88,16 +122,17 @@ test('every covered type uses light/dark built-in tokens, host font and scoped C
 test('diagram-specific hooks replace renderer defaults instead of leaking them', () => {
   const c = config('c4');
   assert.ok(c.secure.includes('c4'));
-  const defaultC4 = mermaid.mermaidAPI.defaultConfig.c4;
+  const c4 = c.c4!;
+  const defaultC4 = mermaid.mermaidAPI.defaultConfig.c4! as unknown as Record<string, unknown>;
   for (const key of Object.keys(defaultC4).filter(key => /_(bg|border)_color$/u.test(key))) {
-    assert.notEqual(c.c4[key], defaultC4[key], key);
+    assert.notEqual(c4[key], defaultC4[key], key);
   }
-  for (const key of Object.keys(c.c4).filter(key => key.endsWith('FontFamily'))) {
-    assert.equal(c.c4[key], fontFamily, key);
+  for (const key of Object.keys(c4).filter(key => key.endsWith('FontFamily'))) {
+    assert.equal(c4[key], fontFamily, key);
   }
-  assert.equal(c.c4.person_bg_color, c.themeVariables.cScale0);
-  assert.equal(c.c4.container_bg_color, c.themeVariables.cScale1);
-  assert.equal(c.c4.component_bg_color, c.themeVariables.cScale2);
+  assert.equal(c4.person_bg_color, c.themeVariables.cScale0);
+  assert.equal(c4.container_bg_color, c.themeVariables.cScale1);
+  assert.equal(c4.component_bg_color, c.themeVariables.cScale2);
 
   const sequence = config('sequence');
   assert.equal(sequence.themeVariables.actorBkg, sequence.themeVariables.mainBkg);
@@ -110,15 +145,16 @@ test('diagram-specific hooks replace renderer defaults instead of leaking them',
   assert.match(gantt.themeCSS, /\.grid \.tick line/u);
 
   const journey = config('journey');
-  assert.equal(journey.journey.actorColours.length, 12);
-  assert.equal(journey.journey.actorColours[0], journey.themeVariables.actor0);
-  assert.equal(journey.journey.sectionColours[0], journey.themeVariables.textColor);
-  assert.equal(journey.journey.taskFontFamily, fontFamily);
+  const journeyHooks = journey.journey!;
+  assert.equal(journeyHooks.actorColours.length, 12);
+  assert.equal(journeyHooks.actorColours[0], journey.themeVariables.actor0);
+  assert.equal(journeyHooks.sectionColours[0], journey.themeVariables.textColor);
+  assert.equal(journeyHooks.taskFontFamily, fontFamily);
   assert.ok(journey.secure.includes('journey'));
   assert.match(journey.themeCSS, /circle\.face/u);
 
   const timeline = config('timeline');
-  assert.equal(timeline.timeline.taskFontFamily, fontFamily);
+  assert.equal(timeline.timeline!.taskFontFamily, fontFamily);
   assert.ok(timeline.secure.includes('timeline'));
   assert.match(timeline.themeCSS, /node-line-/u);
 
@@ -152,7 +188,7 @@ test('diagram-specific hooks replace renderer defaults instead of leaking them',
 });
 
 test('graph and flowchart share a palette without changing native spacing, routes or font', async () => {
-  const native = mermaid.mermaidAPI.defaultConfig.flowchart;
+  const native = mermaid.mermaidAPI.defaultConfig.flowchart as unknown as FlowchartTestConfig;
   const graph = await parse('%% comment\ngraph LR\nClient --> Service --> Database');
   const flow = await parse('---\ntitle: demo\n---\nflowchart TB\nA --> B');
   assert.equal(flow.themeVariables.mainBkg, graph.themeVariables.mainBkg);
@@ -254,9 +290,28 @@ class B accent
 linkStyle 0 stroke:#123456,stroke-width:4px`;
   await parse(source);
   const diagram = await mermaid.mermaidAPI.getDiagramFromText(source);
-  const { nodes, edges } = diagram.db.getData();
-  assert.ok(nodes.find(n => n.id === 'A').cssStyles.includes('fill:#ffffff'));
-  assert.ok(nodes.find(n => n.id === 'B').cssCompiledStyles.includes('stroke:#ff0000'));
+  interface LayoutNode {
+    id: string;
+    cssStyles: string;
+    cssCompiledStyles: string;
+  }
+  interface LayoutEdge {
+    style: string;
+    arrowTypeStart: string;
+    arrowTypeEnd: string;
+    pattern: string;
+    thickness: string;
+  }
+  const { nodes, edges } = (diagram.db as unknown as {
+    getData(): { nodes: LayoutNode[]; edges: LayoutEdge[] };
+  }).getData();
+  const node = (id: string): LayoutNode => {
+    const found = nodes.find(item => item.id === id);
+    assert.ok(found);
+    return found;
+  };
+  assert.ok(node('A').cssStyles.includes('fill:#ffffff'));
+  assert.ok(node('B').cssCompiledStyles.includes('stroke:#ff0000'));
   assert.ok(edges[0].style.includes('stroke:#123456'));
   assert.ok(edges[0].style.includes('stroke-width:4px'));
   assert.equal(edges[0].arrowTypeStart, 'arrow_point');

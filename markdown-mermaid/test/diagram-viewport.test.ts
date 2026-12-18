@@ -1,69 +1,102 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDiagramRenderer } from '../src/diagram-renderer.js';
-import { withDiagramWorkspace } from '../src/diagram-workspace.js';
-import { createDiagramSession } from '../src/diagram-session.js';
-import { createDiagramViewport } from '../src/diagram-viewport.js';
+import { createDiagramRenderer, type DiagramRenderer } from '../src/diagram-renderer.ts';
+import { withDiagramWorkspace, type DiagramWorkspaceTicket } from '../src/diagram-workspace.ts';
+import { createDiagramSession, type DiagramInput } from '../src/diagram-session.ts';
+import {
+  createDiagramViewport,
+  type DiagramVisibility,
+  type DiagramViewportObserver,
+  type DiagramViewportObserverOptions,
+  type DiagramViewportRecord,
+} from '../src/diagram-viewport.ts';
+import { snapshotOf } from './helpers.ts';
 
 // Supply observer records and frame boundaries, never emulate DOM geometry.
+type TestTarget = Record<string, never>;
+
 function viewport() {
-  const observers = [];
-  const frames = new Set();
+  const observers: TestObserver[] = [];
+  const frames = new Map<number, FrameRequestCallback>();
+  let frameSerial = 0;
+
+  class TestObserver implements DiagramViewportObserver {
+    readonly targets = new Set<TestTarget>();
+    readonly deliver: (entries: readonly DiagramViewportRecord[]) => void;
+    readonly options: DiagramViewportObserverOptions | undefined;
+    disconnected = false;
+    constructor(
+      deliver: (entries: readonly DiagramViewportRecord[]) => void,
+      options?: DiagramViewportObserverOptions,
+    ) {
+      this.deliver = deliver;
+      this.options = options;
+      observers.push(this);
+    }
+    observe(target: object): void { this.targets.add(target as TestTarget); }
+    unobserve(target: object): void { this.targets.delete(target as TestTarget); }
+    disconnect(): void { this.disconnected = true; }
+    report(isIntersecting: boolean, ...targets: TestTarget[]): void {
+      this.deliver(targets.map(target => ({ target, isIntersecting })));
+    }
+  }
+
   const observe = createDiagramViewport({
     innerHeight: 800,
-    IntersectionObserver: class {
-      targets = new Set();
-      constructor(deliver, options) {
-        this.deliver = deliver;
-        this.options = options;
-        observers.push(this);
-      }
-      observe(target) { this.targets.add(target); }
-      unobserve(target) { this.targets.delete(target); }
-      disconnect() { this.disconnected = true; }
-      report(isIntersecting, ...targets) {
-        this.deliver(targets.map(target => ({ target, isIntersecting })));
-      }
+    IntersectionObserver: TestObserver,
+    requestAnimationFrame(callback) {
+      frameSerial += 1;
+      frames.set(frameSerial, callback);
+      return frameSerial;
     },
-    requestAnimationFrame(callback) { frames.add(callback); return callback; },
-    cancelAnimationFrame(callback) { frames.delete(callback); },
+    cancelAnimationFrame(handle) { frames.delete(handle); },
   });
   return {
     observe, observers, frames,
     flush() {
-      for (const callback of [...frames]) {
-        frames.delete(callback);
-        callback();
+      for (const [handle, callback] of [...frames]) {
+        frames.delete(handle);
+        callback(0);
       }
     },
   };
 }
 
-function engine(renderSvg) {
-  return createDiagramRenderer({ renderSvg, createImageUrl: svg => `image:${svg}`, revokeImageUrl() {} });
+type TestRequest = DiagramInput<number>;
+
+function engine(
+  renderSvg: (
+    request: TestRequest,
+    isActive: () => boolean,
+    signal: AbortSignal,
+  ) => string | undefined | Promise<string | undefined>,
+) {
+  return createDiagramRenderer<TestRequest>({
+    renderSvg, createImageUrl: svg => `image:${svg}`, revokeImageUrl() {},
+  });
 }
 
-function history(renderer, code) {
-  const target = {};
+function history(renderer: DiagramRenderer<TestRequest>, code: string) {
+  const target: TestTarget = {};
   const session = createDiagramSession({ renderer });
-  const input = { code, streaming: false, environmentKey: 1 };
+  const input: TestRequest = { code, streaming: false, environmentKey: 1 };
   session.update(input, 'deferred');
   return { session, input, target, completion: () => session.update(input, 'deferred') };
 }
 
 test('100 mounted fences: only visible and nearby sources render after scroll restoration, in that order', async t => {
   const { observe, observers, flush, frames } = viewport();
-  const calls = [];
-  const mounts = [];
-  let current;
-  const renderer = engine(({ code }, active, signal) => withDiagramWorkspace(ticket => {
+  const calls: string[] = [];
+  const mounts: string[] = [];
+  let current: DiagramWorkspaceTicket<TestTarget> | undefined;
+  const renderer = engine(({ code }, active, signal) => withDiagramWorkspace<TestTarget, string>(ticket => {
     if (ticket) {
       assert.equal(current, undefined);
       mounts.push(code);
       current = ticket;
       ticket.ref({});
     } else {
-      current.ref(null);
+      current?.ref(null);
       current = undefined;
     }
   }, signal, () => { calls.push(code); return code; }));
@@ -75,20 +108,20 @@ test('100 mounted fences: only visible and nearby sources render after scroll re
   });
   assert.equal(observers.length, 2);
   const [visible, nearby] = observers;
-  const target = i => entries[i].target;
+  const target = (i: number) => entries[i].target;
   visible.report(true, target(0));
   visible.report(false, target(0));
   nearby.report(true, target(97), target(98), target(99));
   visible.report(true, target(99), target(98));
   assert.equal(frames.size, 1);
-  assert.ok(entries.every(({ session }) => session.getSnapshot().status === 'deferred'));
+  assert.ok(entries.every(({ session }) => snapshotOf(session).status === 'deferred'));
   assert.equal(mounts.length, 0);
   flush();
   await Promise.all(entries.map(entry => entry.completion()));
   assert.deepEqual(calls, ['98', '99', '97']);
   assert.deepEqual(mounts, calls);
   assert.equal(current, undefined);
-  assert.equal(entries.filter(({ session }) => session.getSnapshot().status === 'deferred').length, 97);
+  assert.equal(entries.filter(({ session }) => snapshotOf(session).status === 'deferred').length, 97);
   visible.report(false, target(98));
   nearby.report(false, target(98));
   flush();
@@ -101,7 +134,7 @@ test('100 mounted fences: only visible and nearby sources render after scroll re
 
 test('a viewport update promotes queued history without resubmitting or waiting for live finalization', async () => {
   const { observe, observers, flush } = viewport();
-  const calls = [];
+  const calls: string[] = [];
   const renderer = engine(({ code }) => { calls.push(code); return code; });
   const a = history(renderer, 'a');
   const b = history(renderer, 'b');
@@ -126,9 +159,9 @@ test('a viewport update promotes queued history without resubmitting or waiting 
 });
 
 test('scroll cancels waiting history, preserves started work and allows immediate re-entry; unmount skips old work', async () => {
-  const gate = Promise.withResolvers();
-  const started = Promise.withResolvers();
-  const calls = [];
+  const gate = Promise.withResolvers<string>();
+  const started = Promise.withResolvers<void>();
+  const calls: string[] = [];
   const renderer = engine(({ code }) => {
     calls.push(code);
     if (code !== 'active') return code;
@@ -144,24 +177,24 @@ test('scroll cancels waiting history, preserves started work and allows immediat
   await started.promise;
   const obsolete = next.completion();
   next.session.setVisibility('deferred');
-  assert.equal(next.session.getSnapshot().status, 'deferred');
+  assert.equal(snapshotOf(next.session).status, 'deferred');
   next.session.setVisibility('visible');
   active.session.setVisibility('deferred');
   old.session.dispose();
   await obsolete;
-  assert.equal(active.session.getSnapshot().status, 'loading');
-  assert.equal(next.session.getSnapshot().status, 'loading');
+  assert.equal(snapshotOf(active.session).status, 'loading');
+  assert.equal(snapshotOf(next.session).status, 'loading');
   gate.resolve('a');
   await next.completion();
   assert.deepEqual(calls, ['active', 'next']);
-  assert.equal(active.session.getSnapshot().artifact.value, 'image:a');
-  assert.equal(next.session.getSnapshot().artifact.value, 'image:next');
+  assert.equal(snapshotOf(active.session).artifact.value, 'image:a');
+  assert.equal(snapshotOf(next.session).artifact.value, 'image:next');
   active.session.dispose();
   next.session.dispose();
 });
 
 test('live finalization bypasses observation, while a theme change defers the old history again', async () => {
-  const calls = [];
+  const calls: string[] = [];
   const renderer = engine(({ code }) => { calls.push(code); return code; });
   const { session, input } = history(renderer, 'first');
   const live = { ...input, streaming: true };
@@ -170,10 +203,10 @@ test('live finalization bypasses observation, while a theme change defers the ol
   const done = session.update(final, 'deferred');
   session.setVisibility('deferred');
   await done;
-  assert.equal(session.getSnapshot().artifact.value, 'image:first final');
+  assert.equal(snapshotOf(session).artifact.value, 'image:first final');
   const dark = { ...final, environmentKey: 2 };
   await session.update(dark, 'deferred');
-  assert.equal(session.getSnapshot().status, 'deferred');
+  assert.equal(snapshotOf(session).status, 'deferred');
   assert.deepEqual(calls, ['first', 'first final']);
   session.setVisibility('visible');
   await session.update(dark, 'deferred');
@@ -183,7 +216,7 @@ test('live finalization bypasses observation, while a theme change defers the ol
 
 test('observer cleanup ignores late records, cancels frame and disconnects when empty', () => {
   const { observe, observers, frames, flush } = viewport();
-  const target = {};
+  const target: TestTarget = {};
   const stop = observe(target, () => assert.fail('detached'));
   observers[0].report(true, target);
   stop();
@@ -197,8 +230,13 @@ test('observer cleanup ignores late records, cancels frame and disconnects when 
 });
 
 test('without IntersectionObserver the native fallback activates immediately', () => {
-  const zones = [];
-  const stop = createDiagramViewport({})({}, zone => zones.push(zone));
+  const zones: DiagramVisibility[] = [];
+  const stop = createDiagramViewport({
+    innerHeight: 0,
+    IntersectionObserver: undefined,
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
+  })({}, zone => zones.push(zone));
   assert.deepEqual(zones, ['visible']);
   stop();
 });

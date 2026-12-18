@@ -1,11 +1,26 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { createDiagramRenderer } from './diagram-renderer.js';
-import { createDiagramEnvironment } from './diagram-environment.js';
-import { renderSvg } from './diagram-mermaid.js';
-import { createDiagramViewport } from './diagram-viewport.js';
-import { continuesStream, createDiagramSession, sameDiagramInput, shouldShowSource } from './diagram-session.js';
-import { clampZoom, fitZoom, wheelZoom, zoomPercent } from './zoom.js';
-import { css, Icon } from './preview-ui.jsx';
+import type { ComponentType, ReactNode } from 'react';
+import { createDiagramRenderer } from './diagram-renderer.ts';
+import {
+  createDiagramEnvironment,
+  type DiagramEnvironment,
+  type DiagramEnvironmentSnapshot,
+  type DiagramHostTheme,
+} from './diagram-environment.ts';
+import { renderSvg } from './diagram-mermaid.ts';
+import { createDiagramViewport } from './diagram-viewport.ts';
+import {
+  continuesStream,
+  createDiagramSession,
+  sameDiagramInput,
+  shouldShowSource,
+  type DiagramInput,
+  type DiagramSession,
+  type DiagramSessionSnapshot,
+} from './diagram-session.ts';
+import { clampZoom, fitZoom, wheelZoom, zoomPercent, type DiagramSize } from './zoom.ts';
+import { css, Icon } from './preview-ui.tsx';
+import type { DiagramWorkspaceTicket } from './diagram-workspace.ts';
 
 const NS = 'localMarkdownMermaid';
 const VERSION = typeof __PLUGIN_VERSION__ === 'undefined' ? '0.0.0' : __PLUGIN_VERSION__;
@@ -27,44 +42,80 @@ const dictionaries = {
     fit: '适应窗口', actual: '原始大小',
   },
 };
-const diagnostics = new Map();
-const zoomDiagnostics = new Map();
+type MessageKey = keyof typeof dictionaries.en;
+type Translate = (key: MessageKey) => string;
+
+interface DiagramDiagnostic {
+  state: DiagramSessionSnapshot<DiagramEnvironmentSnapshot>['status'];
+  type: string;
+  characters: number;
+  fontFamily: string;
+  reason: string | undefined;
+  message: string | undefined;
+}
+
+interface ZoomDiagnostic {
+  open: true;
+  scale: number;
+  mode: 'fit' | 'fixed';
+  imageLoaded: boolean;
+  intrinsicSize: DiagramSize | null;
+  viewport: { width: number | undefined; height: number | undefined };
+  renderedSize: { width: number | undefined; height: number | undefined };
+  expectedSize: { width: number; height: number } | null;
+}
+
+const diagnostics = new Map<number, DiagramDiagnostic>();
+const zoomDiagnostics = new Map<number, () => ZoomDiagnostic>();
 let fenceSerial = 0;
-const EMPTY_SOURCE = Object.freeze({ status: 'source', input: null });
+const EMPTY_SOURCE: DiagramSessionSnapshot<DiagramEnvironmentSnapshot> = Object.freeze({
+  status: 'source', input: null,
+});
 const readEmpty = () => EMPTY_SOURCE;
 const noSubscribe = () => () => {};
 
 const observeDiagram = createDiagramViewport(globalThis);
 const diagramRenderer = createDiagramRenderer({
   renderSvg, decodeImage,
-  yieldToMain: () => globalThis.scheduler?.yield?.() ?? new Promise(resolve => setTimeout(resolve, 0)),
+  yieldToMain: () => (globalThis as typeof globalThis & {
+    scheduler?: { yield?: () => Promise<unknown> };
+  }).scheduler?.yield?.() ?? new Promise(resolve => setTimeout(resolve, 0)),
   createImageUrl: svg => URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })),
   revokeImageUrl: url => URL.revokeObjectURL(url),
 });
-function decodeImage(url) {
+function decodeImage(url: string): Promise<void> {
   const image = new Image();
   image.src = url;
   return image.decode();
 }
-function ZoomPreview({ url, t, id, onClose, onImageError, description }) {
-  const dialog = useRef(null);
-  const closeButton = useRef(null);
-  const viewport = useRef(null);
-  const image = useRef(null);
-  const percentButton = useRef(null);
+interface ZoomPreviewProps {
+  url: string;
+  t: Translate;
+  id: number;
+  onClose: () => void;
+  onImageError: () => void;
+  description: string;
+}
+
+function ZoomPreview({ url, t, id, onClose, onImageError, description }: ZoomPreviewProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const image = useRef<HTMLImageElement>(null);
+  const percentButton = useRef<HTMLButtonElement>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
-  const [size, setSize] = useState(null);
-  const [bounds, setBounds] = useState({ width: 1, height: 1 });
+  const [size, setSize] = useState<DiagramSize | null>(null);
+  const [bounds, setBounds] = useState<DiagramSize>({ width: 1, height: 1 });
   const [fitRevision, setFitRevision] = useState(0);
-  const [preference, setPreference] = useState(null);
+  const [preference, setPreference] = useState<number | null>(null);
   const fit = fitZoom(size, bounds);
   const scale = preference ?? fit;
   const percent = zoomPercent(scale);
-  const zoom = value => {
+  const zoom = (value: number): void => {
     setOptionsOpen(false);
     setPreference(clampZoom(value));
   };
-  function chooseScale(value) {
+  function chooseScale(value: number | null): void {
     setPreference(value);
     if (value === null) setFitRevision(revision => revision + 1);
     setOptionsOpen(false);
@@ -74,7 +125,8 @@ function ZoomPreview({ url, t, id, onClose, onImageError, description }) {
   latest.current = { scale, zoom };
   useEffect(() => {
     const node = dialog.current;
-    const previousFocus = document.activeElement;
+    if (!node) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
     node.showModal();
     closeButton.current?.focus();
     return () => {
@@ -84,11 +136,12 @@ function ZoomPreview({ url, t, id, onClose, onImageError, description }) {
   }, []);
   useEffect(() => {
     const node = viewport.current;
+    if (!node) return;
     const measure = () => setBounds({ width: node.clientWidth, height: node.clientHeight });
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
-    const wheel = event => {
+    const wheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
       event.stopPropagation();
@@ -105,7 +158,7 @@ function ZoomPreview({ url, t, id, onClose, onImageError, description }) {
       const port = viewport.current;
       return { open: true, scale: Math.round(scale * 100), mode: preference === null ? 'fit' : 'fixed', imageLoaded: size !== null, intrinsicSize: size, viewport: { width: port?.clientWidth, height: port?.clientHeight }, renderedSize: { width: rectangle?.width, height: rectangle?.height }, expectedSize: size ? { width: size.width * scale, height: size.height * scale } : null };
     });
-    return () => zoomDiagnostics.delete(id);
+    return () => { zoomDiagnostics.delete(id); };
   }, [id, scale, preference, size, bounds]);
   useEffect(() => {
     // Explicit dimensions avoid inherited Markdown image rules overriding zoom.
@@ -115,11 +168,13 @@ function ZoomPreview({ url, t, id, onClose, onImageError, description }) {
     node.style.setProperty('height', `${size.height * scale}px`, 'important');
     node.style.setProperty('max-width', 'none', 'important');
     node.style.setProperty('max-height', 'none', 'important');
-    if (preference === null) { viewport.current.scrollLeft = 0; viewport.current.scrollTop = 0; }
+    if (preference === null) {
+      if (viewport.current) { viewport.current.scrollLeft = 0; viewport.current.scrollTop = 0; }
+    }
   }, [size, scale, preference, fitRevision]);
   // The empty parts of the viewport are the mask; ignore drags from the image.
   const maskPress = useRef(false);
-  function isMask(target) {
+  function isMask(target: EventTarget | null): boolean {
     return target === dialog.current || target === viewport.current || target === image.current?.parentElement;
   }
   return <dialog ref={dialog} className="local-mm-zoom-dialog" data-window-drag-exclude="" aria-label={t('enlarge')}
@@ -173,43 +228,57 @@ function ZoomPreview({ url, t, id, onClose, onImageError, description }) {
     </div>
   </dialog>;
 }
-function MermaidDiagram({ source, streaming, environment, t, id, fallback }) {
+interface MermaidDiagramProps {
+  source: string;
+  streaming: boolean;
+  environment: DiagramEnvironment;
+  t: Translate;
+  id: number;
+  fallback?: ReactNode;
+}
+
+function MermaidDiagram({ source, streaming, environment, t, id, fallback }: MermaidDiagramProps) {
   const environmentKey = useSyncExternalStore(environment.subscribe, environment.getSnapshot);
-  const [workspace, mount] = useState(null);
-  const figure = useRef(null);
-  const [session, setSession] = useState(null);
+  const [workspace, mount] = useState<DiagramWorkspaceTicket | null>(null);
+  const figure = useRef<HTMLElement | null>(null);
+  const [session, setSession] = useState<DiagramSession<DiagramEnvironmentSnapshot> | null>(null);
   const [enlarged, setEnlarged] = useState(false);
   const [showSource, setShowSource] = useState(false);
   // Create inside the effect so Strict Mode's cleanup/setup gets a fresh owner.
   useLayoutEffect(() => {
     // Bind only the fence's mount callback and diagnostics, never a DOM node.
-    const owner = createDiagramSession({ renderer: {
+    const owner = createDiagramSession<DiagramEnvironmentSnapshot>({ renderer: {
       submit: (input, priority) => diagramRenderer.submit({ ...input, environment, mount }, priority),
     } });
     setSession(owner);
     return () => owner.dispose();
   }, [environment]);
-  const state = useSyncExternalStore(session?.subscribe ?? noSubscribe, session?.getSnapshot ?? readEmpty);
+  const state = useSyncExternalStore<DiagramSessionSnapshot<DiagramEnvironmentSnapshot>>(
+    session?.subscribe ?? noSubscribe, session?.getSnapshot ?? readEmpty,
+  );
   useEffect(() => {
     if (!session) return;
     session.update({ code: source, streaming, environmentKey }, 'deferred');
   }, [session, source, streaming, environmentKey]);
-  const input = { code: source, streaming, environmentKey };
+  const input: DiagramInput<DiagramEnvironmentSnapshot> = { code: source, streaming, environmentKey };
   // Preserve the preview between the prop change and the session update, but
   // never let a replaced diagram or theme paint the old image for a frame.
   const current = sameDiagramInput(state.input, input) || continuesStream(state.input, input) ? state : null;
-  const reason = current?.reason === 'display' ? 'image-load' : current?.reason;
+  const reason = current?.status === 'error'
+    ? (current.reason === 'display' ? 'image-load' : current.reason)
+    : undefined;
   useEffect(() => {
     if (!current || current.status === 'disposed') return;
     diagnostics.set(id, { state: current.status, type: source.split('\n', 1)[0],
-      characters: source.length, fontFamily: environmentKey.fontFamily, reason, message: current.message });
-    return () => diagnostics.delete(id);
+      characters: source.length, fontFamily: environmentKey.fontFamily, reason,
+      message: current.status === 'error' ? current.message : undefined });
+    return () => { diagnostics.delete(id); };
   }, [current, id, source, environmentKey, reason]);
   const error = current?.status === 'error';
   const ready = current?.status === 'ready';
   const pendingHistory = !streaming && !ready && !error;
   useEffect(() => {
-    if (!session || !pendingHistory) return;
+    if (!session || !pendingHistory || !figure.current) return;
     return observeDiagram(figure.current, session.setVisibility);
   }, [session, pendingHistory, source, environmentKey]);
   useEffect(() => {
@@ -219,19 +288,23 @@ function MermaidDiagram({ source, streaming, environment, t, id, fallback }) {
     }
   }, [ready]);
   const preview = ready && !showSource;
-  const title = ready && current.renderedCode.match(/^[ \t]*(?:accTitle|title)[ \t]*:[ \t]*([^\r\n]{1,160})/im)?.[1]?.trim();
+  const title = current?.status === 'ready'
+    ? current.renderedCode.match(/^[ \t]*(?:accTitle|title)[ \t]*:[ \t]*([^\r\n]{1,160})/im)?.[1]?.trim()
+    : undefined;
   const description = title ? `${t('diagram')} · ${title}` : t('diagram');
-  const failImage = () => session.failDisplay(current.artifact);
-  const messageKey = reason === 'too-large' ? 'tooLarge'
+  const failImage = () => {
+    if (current?.status === 'ready') session?.failDisplay(current.artifact);
+  };
+  const messageKey: MessageKey = reason === 'too-large' ? 'tooLarge'
     : reason === 'image-load' ? 'imageError' : error ? 'error' : 'loading';
   const measure = workspace && <div ref={workspace.ref} className="local-mm-measure" aria-hidden="true" />;
   if (streaming && !ready) return <>{measure}{fallback}</>;
   const deferred = !current || current.status === 'deferred';
-  return <>{measure}<figure ref={figure} className="local-mm-diagram" data-mermaid-state={deferred ? 'deferred' : current.status}
+  return <>{measure}<figure ref={figure} className="local-mm-diagram" data-mermaid-state={current?.status ?? 'deferred'}
     data-view={preview ? 'preview' : 'source'} aria-label={t('diagram')}
     onFocusCapture={() => { if (pendingHistory) setShowSource(true); }}
     onBlurCapture={event => {
-      if (pendingHistory && !event.currentTarget.contains(event.relatedTarget)) setShowSource(false);
+      if (pendingHistory && !event.currentTarget.contains(event.relatedTarget as Node | null)) setShowSource(false);
     }}>
     {ready ? <div className="local-mm-header">
       {preview && <span className="local-mm-language">mermaid</span>}
@@ -246,18 +319,26 @@ function MermaidDiagram({ source, streaming, environment, t, id, fallback }) {
           onClick={() => setEnlarged(true)}><Icon name="expand" /></button>}
       </div>
     </div> : !deferred && <div className="local-mm-note" role={error ? 'alert' : 'status'}>{t(messageKey)}</div>}
-    {current?.message && <details className="local-mm-note">
+    {current?.status === 'error' && current.message && <details className="local-mm-note">
       <summary>{t('details')}</summary><div className="local-mm-diagnostic">{current.message}</div>
     </details>}
-    {preview ? <button type="button" className="local-mm-image-button" onClick={() => setEnlarged(true)} aria-label={`${t('enlarge')} · ${description}`}>
+    {current?.status === 'ready' && !showSource ? <button type="button" className="local-mm-image-button" onClick={() => setEnlarged(true)} aria-label={`${t('enlarge')} · ${description}`}>
       <img src={current.artifact.value} alt={description} onError={failImage} />
     </button> : fallback}
-    {preview && enlarged && <ZoomPreview url={current.artifact.value} t={t} id={id} description={description}
+    {current?.status === 'ready' && !showSource && enlarged && <ZoomPreview url={current.artifact.value} t={t} id={id} description={description}
       onImageError={failImage} onClose={() => setEnlarged(false)} />}
   </figure></>;
 }
 /** Scope the mounted UI to the fence selected by Chat, never to document DOM. */
-function DiagramFence({ code, streaming, children, t, environment }) {
+interface DiagramFenceProps {
+  code: string;
+  streaming: boolean;
+  children?: ReactNode;
+  t: Translate;
+  environment: DiagramEnvironment;
+}
+
+function DiagramFence({ code, streaming, children, t, environment }: DiagramFenceProps) {
   const [id] = useState(() => ++fenceSerial);
   return <>
     <style>{css}</style>
@@ -265,8 +346,48 @@ function DiagramFence({ code, streaming, children, t, environment }) {
   </>;
 }
 
+interface CordisInspect {
+  register(options: {
+    manifest: {
+      id: string;
+      description: string;
+      methods: {
+        name: string;
+        description: string;
+        inputSchema: Record<string, unknown>;
+        outputSchema: Record<string, unknown>;
+      }[];
+    };
+    query(method: string): Promise<unknown>;
+  }): () => void;
+}
+
+interface MermaidFenceLayerProps {
+  code: string;
+  streaming: boolean;
+  children?: ReactNode;
+  t: Translate;
+}
+
+interface MermaidPluginContext {
+  effect(setup: () => (() => void) | void): void;
+  locale: {
+    register(namespace: string, dictionaries: Record<string, Record<string, string>>): () => void;
+  };
+  get(name: 'cordisInspect'): CordisInspect | undefined;
+  on(event: 'theme/change', listener: (theme: DiagramHostTheme) => void): () => void;
+  theme: { getTheme(): DiagramHostTheme };
+  slots: {
+    inject(name: string, factory: () => unknown): void;
+    register(
+      meta: { name: string; key: string; id: string; locale: string },
+      component: ComponentType<MermaidFenceLayerProps>,
+    ): () => void;
+  };
+}
+
 export const inject = ['slots', 'locale', 'theme'];
-export function apply(ctx) {
+export function apply(ctx: MermaidPluginContext): void {
   ctx.effect(() => ctx.locale.register(NS, dictionaries));
   // Read-only, page-local diagnostics allow verification on Desktop without CDP.
   const inspect = ctx.get('cordisInspect');
@@ -282,7 +403,7 @@ export function apply(ctx) {
     getSnapshot: () => ctx.theme.getTheme(),
   });
   ctx.effect(() => environment.dispose);
-  function MermaidFenceLayer({ code, streaming, children, t }) {
+  function MermaidFenceLayer({ code, streaming, children, t }: MermaidFenceLayerProps) {
     if (shouldShowSource({ code, streaming })) return children;
     return <DiagramFence code={code} streaming={streaming} t={t} environment={environment}>{children}</DiagramFence>;
   }

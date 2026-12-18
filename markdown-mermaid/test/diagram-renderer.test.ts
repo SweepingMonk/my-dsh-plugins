@@ -1,22 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDiagramRenderer } from '../src/diagram-renderer.js';
+import { createDiagramRenderer, type DiagramTask } from '../src/diagram-renderer.ts';
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
   return { promise, resolve, reject };
 }
 
 // These are real asynchronous engines, controlled through explicit start and
 // completion signals. No browser, DOM emulation, timers, or microtask polling.
-function controlledEngine(count) {
+function controlledEngine<Request>(count: number) {
   const slots = Array.from({ length: count }, () => ({
-    started: deferred(),
-    completion: deferred(),
+    started: deferred<{ request: Request; isActive: () => boolean }>(),
+    completion: deferred<string>(),
   }));
-  const calls = [];
+  const calls: Request[] = [];
   let running = 0;
   let maxRunning = 0;
   return {
@@ -24,7 +24,7 @@ function controlledEngine(count) {
     calls,
     get running() { return running; },
     get maxRunning() { return maxRunning; },
-    async renderSvg(request, isActive) {
+    async renderSvg(request: Request, isActive: () => boolean) {
       const slot = slots[calls.length];
       calls.push(request);
       running += 1;
@@ -39,10 +39,12 @@ function controlledEngine(count) {
   };
 }
 
-function fixture(engine) {
-  const created = [];
-  const revoked = [];
-  const renderer = createDiagramRenderer({
+type ControlledEngine<Request> = ReturnType<typeof controlledEngine<Request>>;
+
+function fixture<Request>(engine: ControlledEngine<Request>) {
+  const created: string[] = [];
+  const revoked: string[] = [];
+  const renderer = createDiagramRenderer<Request>({
     renderSvg: engine.renderSvg,
     createImageUrl(svg) {
       created.push(svg);
@@ -51,6 +53,12 @@ function fixture(engine) {
     revokeImageUrl(url) { revoked.push(url); },
   });
   return { renderer, created, revoked };
+}
+
+async function readyArtifact(task: DiagramTask) {
+  const result = await task.result;
+  assert.equal(result.status, 'ready');
+  return result.artifact;
 }
 
 test('submissions run FIFO with one engine operation and pass requests by identity', async () => {
@@ -91,19 +99,21 @@ test('queued cancellation resolves without waiting and skips the engine entirely
   assert.deepEqual(engine.calls, ['first']);
 
   engine.slots[0].completion.resolve('<svg>first</svg>');
-  (await first.result).artifact.release();
+  (await readyArtifact(first)).release();
   await engine.slots[1].started.promise;
   assert.deepEqual(engine.calls, ['first', 'last']);
   engine.slots[1].completion.resolve('<svg>last</svg>');
-  (await last.result).artifact.release();
+  (await readyArtifact(last)).release();
   assert.deepEqual(created, ['<svg>first</svg>', '<svg>last</svg>']);
 });
 
 test('each yield precedes re-selection, including priority changes and cancellation during the pause', async () => {
-  const pauses = Array.from({ length: 3 }, () => ({ entered: deferred(), resume: deferred() }));
-  const calls = [];
+  const pauses = Array.from({ length: 3 }, () => ({
+    entered: deferred<void>(), resume: deferred<void>(),
+  }));
+  const calls: string[] = [];
   let yields = 0;
-  const renderer = createDiagramRenderer({
+  const renderer = createDiagramRenderer<string>({
     renderSvg(request) { calls.push(request); return request; },
     createImageUrl: svg => svg, revokeImageUrl() {},
     yieldToMain() {
@@ -130,19 +140,19 @@ test('each yield precedes re-selection, including priority changes and cancellat
   await pauses[2].entered.promise;
   assert.deepEqual(calls, ['first', 'stream', 'ahead']);
   pauses[2].resume.resolve();
-  for (const task of [first, live, ahead, behind]) (await task.result).artifact.release();
+  for (const task of [first, live, ahead, behind]) (await readyArtifact(task)).release();
   assert.equal((await obsolete.result).status, 'cancelled');
   assert.deepEqual(calls, ['first', 'stream', 'ahead', 'behind']);
   assert.equal(yields, 3);
 });
 
 test('a rejected browser yield does not poison the serial queue', async () => {
-  const renderer = createDiagramRenderer({
+  const renderer = createDiagramRenderer<string>({
     renderSvg: request => request, createImageUrl: svg => svg, revokeImageUrl() {},
     yieldToMain: () => Promise.reject(new Error('aborted')),
   });
   const tasks = ['a', 'b'].map(code => renderer.submit(code));
-  for (const task of tasks) (await task.result).artifact.release();
+  for (const task of tasks) (await readyArtifact(task)).release();
 });
 
 for (const completion of ['success', 'failure']) {
@@ -189,16 +199,16 @@ test('cancel after engine resolution but before its continuation never creates a
   await engine.slots[1].started.promise;
   assert.deepEqual(created, []);
   engine.slots[1].completion.resolve('<svg>barrier</svg>');
-  (await barrier.result).artifact.release();
+  (await readyArtifact(barrier)).release();
   assert.deepEqual(revoked, ['blob:diagram-1']);
 });
 
 for (const failure of ['render sync throw', 'render async reject', 'create throw']) {
   test(`${failure} resolves an Error outcome and does not poison subsequent requests`, async () => {
     const expected = new Error(failure);
-    const created = [];
-    const revoked = [];
-    const renderer = createDiagramRenderer({
+    const created: string[] = [];
+    const revoked: string[] = [];
+    const renderer = createDiagramRenderer<string>({
       renderSvg(request) {
         if (request === 'bad' && failure === 'render sync throw') throw expected;
         if (request === 'bad' && failure === 'render async reject') return Promise.reject(expected);
@@ -226,7 +236,7 @@ for (const failure of ['render sync throw', 'render async reject', 'create throw
 }
 
 test('a string rejection still resolves to an Error outcome', async () => {
-  const renderer = createDiagramRenderer({
+  const renderer = createDiagramRenderer<unknown>({
     renderSvg: () => Promise.reject('engine failed'),
     createImageUrl: () => assert.fail('failed render must not allocate a URL'),
     revokeImageUrl: () => {},
@@ -256,10 +266,10 @@ test('ready transfers ownership: later repeated cancel never revokes, release do
 });
 
 test('a slow first decode delays ready but not the next engine operation', async () => {
-  const decoding = deferred();
-  const started = deferred();
-  const revoked = [];
-  const renderer = createDiagramRenderer({
+  const decoding = deferred<void>();
+  const started = deferred<void>();
+  const revoked: string[] = [];
+  const renderer = createDiagramRenderer<string>({
     renderSvg: code => code,
     createImageUrl: svg => `blob:${svg}`,
     revokeImageUrl: url => revoked.push(url),
@@ -272,15 +282,17 @@ test('a slow first decode delays ready but not the next engine operation', async
   });
   const first = renderer.submit('a');
   const second = renderer.submit('b');
-  const order = [];
+  const order: string[] = [];
   first.result.then(() => order.push('a'));
   await started.promise;
   const later = await second.result;
+  assert.equal(later.status, 'ready');
   assert.equal(later.artifact.value, 'blob:b');
   assert.deepEqual(order, []);
   assert.equal(first.cancelIfQueued(), false);
   decoding.resolve();
   const earlier = await first.result;
+  assert.equal(earlier.status, 'ready');
   assert.equal(earlier.artifact.value, 'blob:a');
   assert.deepEqual(revoked, []);
   earlier.artifact.release();
@@ -296,10 +308,12 @@ test('each ready lease owns its URL independently of later queued results', asyn
   await engine.slots[0].started.promise;
   engine.slots[0].completion.resolve('first');
   const firstLease = await first.result;
+  assert.equal(firstLease.status, 'ready');
   await engine.slots[1].started.promise;
   assert.deepEqual(revoked, [], 'starting another render does not revoke existing leases');
   engine.slots[1].completion.resolve('second');
   const secondLease = await second.result;
+  assert.equal(secondLease.status, 'ready');
   firstLease.artifact.release();
   assert.deepEqual(revoked, ['blob:diagram-1']);
   second.cancel();

@@ -106,15 +106,16 @@ const render = async () => {
 
 ### Chat Mermaid
 
-工作目录：`markdown-mermaid`。使用支持 manifest 中 `node --test` 参数的 Node；依赖须已准备好。
+工作目录：`markdown-mermaid`。使用支持 manifest 中 `node --test` 参数和原生 TypeScript 类型剥离的 Node；依赖须已准备好。
 
 ```sh
+npm run typecheck
 node build.mjs
 node --check client.js
-node --test --test-timeout=5000 test/*.test.mjs
+node --test --test-timeout=5000 test/*.test.ts
 ```
 
-覆盖率可运行 `npm run test:coverage`，参数见 [manifest](<../markdown-mermaid/package.json>)。构建 smoke test 读取已生成产物，源码变化时先构建，不能只测旧产物。行为测试示例见 [串行队列](<../markdown-mermaid/test/diagram-renderer.test.mjs>) 和 [单图生命周期](<../markdown-mermaid/test/diagram-session.test.mjs>)；这些是方法实例，不是所有插件都应照抄的用例集。
+覆盖率可运行 `npm run test:coverage`，参数见 [manifest](<../markdown-mermaid/package.json>)。构建 smoke test 读取已生成产物，源码变化时先构建，不能只测旧产物。行为测试示例见 [串行队列](<../markdown-mermaid/test/diagram-renderer.test.ts>) 和 [单图生命周期](<../markdown-mermaid/test/diagram-session.test.ts>)；这些是方法实例，不是所有插件都应照抄的用例集。
 
 ### Exa web search
 
