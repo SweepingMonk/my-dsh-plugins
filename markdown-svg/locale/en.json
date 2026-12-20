@@ -1,1 +1,1 @@
-{"meta":{"title":"Chat SVG preview","description":"Preview static svg code blocks in Chat, switch to source, and zoom in. Scripts, external resources, and unsupported content fall back to the original code block."}}
+{"meta":{"title":"Chat SVG preview","description":"Preview SVG code blocks as browser images in Chat, switch to source, and zoom in. The original code remains available if an image fails to load or exceeds the limits."}}

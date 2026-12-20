@@ -1,120 +1,135 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPreview, previewInput, previewStatus } from '../src/preview.js';
-import { MAX_CHARS } from '../src/svg.js';
+import { MAX_CHARS } from '../src/image.js';
 
-const a = '<svg><title>First</title><circle r="10"/></svg>';
+const a = '<svg><circle r="10"/></svg>';
 const b = '<svg><rect width="10" height="10"/></svg>';
 
 function fixture(t) {
-  const blobs = [], released = [];
-  const owner = createPreview({
-    createObjectURL(blob) { return `blob:${blobs.push(blob)}`; },
-    revokeObjectURL(url) { released.push(url); },
+  const calls = [], released = [];
+  const owner = createPreview((code, signal) => {
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const image = { url: `blob:${calls.length}`, dispose: () => released.push(image.url) };
+    calls.push({ code, signal, image, succeed: () => resolve(image), reject });
+    return promise;
   });
   t.after(() => owner.dispose());
-  return { owner, blobs, released };
+  return { owner, calls, released };
 }
 
-test('complete SVG renders before the reply ends and survives final whitespace and settlement', async t => {
-  const { owner, blobs } = fixture(t);
-  for (let length = 0; length < a.length; length++) {
-    const partial = previewInput(a.slice(0, length), true);
-    assert.equal(partial, '');
-    assert.equal(previewStatus(owner.getSnapshot(), partial, true), 'source');
+test('streaming skips predictable fragments, not all candidates; limits include whitespace', () => {
+  for (let n = 0; n < a.length; n++) assert.equal(previewInput(a.slice(0, n), true), '');
+  for (const code of [a, '<svg />', '<svg></svg  >', `${a}<!-- note -->`, '<svg><!-- </svg>']) {
+    assert.equal(previewInput(code, true), code);
   }
-  assert.equal(previewInput(' \n', false), '');
+  const large = a + ' '.repeat(MAX_CHARS);
+  assert.equal(previewInput(large, true), '');
+  assert.equal(previewInput(large, false), large);
   assert.equal(previewInput(' '.repeat(MAX_CHARS + 1), false), '');
-  const input = previewInput(a, true);
-  const pending = owner.update(input);
-  assert.equal(previewStatus(owner.getSnapshot(), input, true), 'source');
+  assert.equal(previewInput('<svg>', false), '<svg>');
+});
+
+test('ready image survives whitespace and settlement; partial edits hide it before the effect', async t => {
+  const { owner, calls, released } = fixture(t);
+  const pending = owner.update(previewInput(a, true));
+  assert.equal(previewStatus(owner.getSnapshot(), a, true), 'source');
+  assert.equal(previewStatus(owner.getSnapshot(), a, false), 'loading');
+  await Promise.resolve();
+  calls[0].succeed();
   await pending;
   const ready = owner.getSnapshot();
-  assert.equal(previewStatus(ready, input, true), 'ready');
   for (const streaming of [true, false]) {
-    const same = previewInput(`${a}\n`, streaming);
-    await owner.update(same);
+    const input = previewInput(`${a}\n`, streaming);
+    await owner.update(input);
     assert.equal(owner.getSnapshot(), ready);
-    assert.equal(previewStatus(ready, same, streaming), 'ready');
+    assert.equal(previewStatus(ready, input, streaming), 'ready');
   }
-  assert.equal(owner.getSnapshot().title, 'First');
-  assert.equal(blobs.length, 1);
-  assert.match(blobs[0].type, /^image\/svg\+xml/);
-  assert.match(await blobs[0].text(), /xmlns="http:\/\/www.w3.org\/2000\/svg"/);
-});
-
-test('false endings and blocked candidates stay native until settlement; a later valid document recovers', async t => {
-  const { owner, blobs } = fixture(t);
-  for (const code of ['<svg><svg></svg>', '<svg><!-- </svg>', '<svg><script/></svg>',
-    '<svg><text><![CDATA[</svg>', '<svg><g></svg>', '<svg onload="x"/>', '<svg><rect/>',
-    a + ' '.repeat(MAX_CHARS)]) {
-    const input = previewInput(code, true);
-    await owner.update(input);
-    assert.equal(previewStatus(owner.getSnapshot(), input, true), 'source');
-    const final = previewInput(code, false);
-    await owner.update(final);
-    assert.equal(previewStatus(owner.getSnapshot(), final, false), 'error');
-  }
-  assert.equal(blobs.length, 0);
-  for (const code of ['<svg><svg></svg></svg>', '<svg />', '<svg></svg  >', `${a}<!-- note -->`]) {
-    const input = previewInput(code, true);
-    await owner.update(input);
-    assert.equal(previewStatus(owner.getSnapshot(), input, true), 'ready');
-  }
-});
-
-test('partial edits immediately hide a previous image; image-load errors wait for stream end', async t => {
-  const { owner, released } = fixture(t);
-  await owner.update(previewInput(a, true));
+  assert.equal(calls.length, 1);
+  assert.equal(previewStatus(ready, b, false), 'loading');
   const partial = previewInput('<svg><path', true);
-  assert.equal(previewStatus(owner.getSnapshot(), partial, true), 'source');
+  assert.equal(previewStatus(ready, partial, true), 'source');
   await owner.update(partial);
-  assert.deepEqual(released, ['blob:1']);
-  await owner.update(previewInput(b, true));
-  owner.failImage('blob:2');
-  assert.equal(previewStatus(owner.getSnapshot(), b, true), 'source');
-  await owner.update(previewInput(b, false));
-  assert.equal(previewStatus(owner.getSnapshot(), b, false), 'error');
-  assert.equal(owner.getSnapshot().reason, 'image');
-  assert.deepEqual(released, ['blob:1', 'blob:2']);
+  assert.deepEqual(released, ['blob:0']);
 });
 
-test('A → B → A coalesces before parsing; stale decode errors cannot revoke a replacement', async t => {
-  const { owner, blobs, released } = fixture(t);
+test('A → B → A before loading coalesces; stale display errors cannot revoke a replacement', async t => {
+  const { owner, calls, released } = fixture(t);
   const pending = [owner.update(a), owner.update(b), owner.update(a)];
-  assert.equal(owner.getSnapshot().status, 'loading');
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+  calls[0].succeed();
   await Promise.all(pending);
-  assert.equal(blobs.length, 1);
-  await owner.update(b);
-  owner.failImage('blob:1');
-  assert.equal(owner.getSnapshot().url, 'blob:2');
-  owner.failImage('blob:2');
-  assert.deepEqual(owner.getSnapshot(), { status: 'error', code: b, reason: 'image' });
-  owner.dispose();
-  assert.deepEqual(released, ['blob:1', 'blob:2']);
-});
-
-test('invalid replacements preserve source and do not allocate a URL; recovery and disposal release once', async t => {
-  const { owner, blobs, released } = fixture(t);
-  await owner.update(a);
-  const bad = '<svg onload="x"/>';
-  await owner.update(bad);
-  assert.deepEqual(owner.getSnapshot(), { status: 'error', code: bad, reason: 'unsafe' });
-  assert.equal(blobs.length, 1);
-  assert.deepEqual(released, ['blob:1']);
-  await owner.update(b);
+  const next = owner.update(b);
+  await Promise.resolve();
+  calls[1].succeed();
+  await next;
+  owner.failImage(calls[0].image);
+  assert.equal(owner.getSnapshot().image, calls[1].image);
+  owner.failImage(calls[1].image);
+  assert.equal(previewStatus(owner.getSnapshot(), b, true), 'source');
+  assert.equal(previewStatus(owner.getSnapshot(), b, false), 'error');
   owner.dispose(); owner.dispose();
-  assert.deepEqual(released, ['blob:1', 'blob:2']);
+  assert.deepEqual(released, ['blob:0', 'blob:1']);
 });
 
-test('disposal while pending stops publication and allocation', async t => {
-  const { owner, blobs } = fixture(t);
-  const events = [];
-  owner.subscribe(() => events.push(owner.getSnapshot().status));
-  const pending = owner.update(a);
+test('in-flight A → B → A discards late successes and errors by request identity', async t => {
+  const { owner, calls, released } = fixture(t);
+  const first = owner.update(a);
+  await Promise.resolve();
+  const second = owner.update(b);
+  await Promise.resolve();
+  const third = owner.update(a);
+  await Promise.resolve();
+  assert.deepEqual(calls.map(c => c.signal.aborted), [true, true, false]);
+  calls[2].succeed();
+  await third;
+  calls[0].succeed();
+  calls[1].reject(new Error('late'));
+  await Promise.all([first, second]);
+  assert.equal(owner.getSnapshot().image, calls[2].image);
+  assert.deepEqual(released, ['blob:0']);
   owner.dispose();
+  assert.deepEqual(released, ['blob:0', 'blob:2']);
+});
+
+test('failure waits for settlement without retry and later valid input recovers', async t => {
+  const { owner, calls } = fixture(t);
+  const pending = owner.update(a);
+  await Promise.resolve();
+  calls[0].reject(new Error('decode'));
   await pending;
-  await owner.update(b);
-  assert.deepEqual(events, ['loading']);
-  assert.equal(blobs.length, 0);
+  assert.equal(previewStatus(owner.getSnapshot(), a, true), 'source');
+  await owner.update(a);
+  assert.equal(previewStatus(owner.getSnapshot(), a, false), 'error');
+  assert.equal(owner.getSnapshot().reason, 'image');
+  const next = owner.update(b);
+  await Promise.resolve();
+  calls[1].succeed();
+  await next;
+  assert.equal(owner.getSnapshot().status, 'ready');
+  const preview = createPreview();
+  t.after(() => preview.dispose());
+  await preview.update(previewInput(a + ' '.repeat(MAX_CHARS), false));
+  assert.equal(preview.getSnapshot().reason, 'limit');
+});
+
+test('dispose before and during loading stops publication and cleans up late handoff', async t => {
+  for (const started of [false, true]) {
+    const { owner, calls, released } = fixture(t);
+    const events = [];
+    owner.subscribe(() => events.push(owner.getSnapshot().status));
+    const pending = owner.update(a);
+    if (started) await Promise.resolve();
+    owner.dispose();
+    if (started) {
+      assert.equal(calls[0].signal.aborted, true);
+      calls[0].succeed();
+    }
+    await pending;
+    await owner.update(b);
+    assert.equal(calls.length, Number(started));
+    assert.deepEqual(events, ['loading']);
+    assert.deepEqual(released, started ? ['blob:0'] : []);
+  }
 });

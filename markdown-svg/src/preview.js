@@ -1,7 +1,7 @@
-import { MAX_CHARS, parseSvg } from './svg.js';
+import { MAX_CHARS, loadSvgImage } from './image.js';
 
 // Cheap negative filter, never proof of completeness. In particular, most
-// self-closing drawing elements must not reparse the growing document.
+// self-closing drawing elements must not reload the growing document.
 export function previewInput(code, streaming) {
   // Keep the limit on the original source, including surrounding whitespace.
   if (code.length > MAX_CHARS) return streaming || !code.trim() ? '' : code;
@@ -22,14 +22,15 @@ export function previewStatus(snapshot, input, streaming) {
   return streaming && status !== 'ready' ? 'source' : status;
 }
 
-/** A single fence owns its sanitized image until replacement, failure or teardown. */
-export function createPreview(urls = URL) {
+/** A single fence owns one pending request or one loaded image, never both. */
+export function createPreview(load = loadSvgImage) {
   let snapshot = { status: 'source', code: '' };
+  let pending;
   const listeners = new Set();
   function publish(next) {
     const previous = snapshot;
     snapshot = next;
-    if (previous.url) urls.revokeObjectURL(previous.url);
+    previous.image?.dispose();
     for (const listener of listeners) listener();
   }
   return {
@@ -40,26 +41,38 @@ export function createPreview(urls = URL) {
     },
     async update(code) {
       if (snapshot.status === 'disposed' || snapshot.code === code) return;
+      pending?.abort();
+      pending = undefined;
       if (!code) return publish({ status: 'source', code });
       const request = { status: 'loading', code };
       publish(request);
-      // A Strict Mode teardown or an immediate replacement needs no parsing.
+      // Coalesce immediate replacements and skip React Strict Mode teardown.
       await Promise.resolve();
       if (snapshot !== request) return;
-      const { svg, reason, title } = parseSvg(code);
-      if (reason) return publish({ status: 'error', code, reason });
-      let url;
-      try { url = urls.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' })); }
-      catch { return publish({ status: 'error', code, reason: 'image' }); }
-      publish({ status: 'ready', code, url, title });
+      pending = new AbortController();
+      let image;
+      try {
+        image = await load(code, pending.signal);
+      } catch (error) {
+        if (snapshot !== request) return;
+        pending = undefined;
+        const reason = error instanceof RangeError ? 'limit' : 'image';
+        return publish({ status: 'error', code, reason });
+      }
+      if (snapshot !== request) return image.dispose();
+      pending = undefined;
+      publish({ status: 'ready', code, image });
     },
-    failImage(url) {
-      if (snapshot.status === 'ready' && snapshot.url === url) {
+    failImage(image) {
+      if (snapshot.status === 'ready' && snapshot.image === image) {
         publish({ status: 'error', code: snapshot.code, reason: 'image' });
       }
     },
     dispose() {
+      if (snapshot.status === 'disposed') return;
       listeners.clear();
+      pending?.abort();
+      pending = undefined;
       publish({ status: 'disposed', code: '' });
     },
   };

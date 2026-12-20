@@ -8,21 +8,17 @@ const VERSION = typeof __PLUGIN_VERSION__ === 'undefined' ? '0.0.0' : __PLUGIN_V
 const SLOT = 'conversation.chat.markdown.fence';
 const dictionaries = {
   en: {
-    loading: 'Preparing SVG preview…', invalid: 'Invalid SVG. Check the markup below.',
-    unsafe: 'SVG preview blocked. Remove unsafe content or external references.',
-    limit: 'SVG exceeds the preview limits. Try a smaller or simpler image.',
-    image: 'Could not load the SVG image. Check the source below.',
-    unsupported: 'This SVG cannot be previewed here. The source is available below.',
+    loading: 'Preparing SVG preview…',
+    limit: 'SVG exceeds the preview limits. Shorten the source or reduce the dimensions.',
+    image: 'Could not load the SVG image. Check the markup and dimensions below.',
     source: 'View source', back: 'Back to preview', diagram: 'SVG image', enlarge: 'Enlarge preview',
     close: 'Close', zoomIn: 'Zoom in', zoomOut: 'Zoom out', zoom: 'Zoom',
     fit: 'Fit to window', actual: 'Actual size',
   },
   zh: {
-    loading: '正在准备 SVG 预览…', invalid: 'SVG 格式无效，请检查下方源码。',
-    unsafe: '已阻止 SVG 预览，请移除不安全的内容或外部引用。',
-    limit: 'SVG 超出预览限制，请缩小图片或简化图形。',
-    image: 'SVG 图片加载失败，请检查下方源码。',
-    unsupported: '当前环境不支持预览此 SVG，可查看下方源码。',
+    loading: '正在准备 SVG 预览…',
+    limit: 'SVG 超出预览限制，请缩短源码或缩小图片尺寸。',
+    image: 'SVG 图片加载失败，请检查下方源码的格式和尺寸。',
     source: '查看源码', back: '返回预览', diagram: 'SVG 图片', enlarge: '放大预览',
     close: '关闭', zoomIn: '放大', zoomOut: '缩小', zoom: '缩放',
     fit: '适应窗口', actual: '原始大小',
@@ -33,18 +29,18 @@ const zoomDiagnostics = new Map();
 const readEmpty = () => null;
 const noSubscribe = () => () => {};
 
-function ZoomPreview({ url, t, id, onClose, onImageError, description }) {
+function ZoomPreview({ resource, t, id, onClose, onImageError, description }) {
   const dialog = useRef(null);
   const closeButton = useRef(null);
   const viewport = useRef(null);
   const image = useRef(null);
   const percentButton = useRef(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
-  const [size, setSize] = useState(null);
+  const { width, height } = resource;
   const [bounds, setBounds] = useState({ width: 1, height: 1 });
   const [fitRevision, setFitRevision] = useState(0);
   const [preference, setPreference] = useState(null);
-  const fit = fitZoom(size, bounds);
+  const fit = fitZoom(resource, bounds);
   const scale = preference ?? fit;
   const percent = zoomPercent(scale);
   const zoom = value => {
@@ -92,24 +88,24 @@ function ZoomPreview({ url, t, id, onClose, onImageError, description }) {
       const port = viewport.current;
       return {
         open: true, scale: scale * 100, mode: preference === null ? 'fit' : 'fixed',
-        imageLoaded: size !== null, intrinsicSize: size,
+        imageLoaded: Boolean(image.current?.naturalWidth), intrinsicSize: { width, height },
         viewport: { width: port?.clientWidth, height: port?.clientHeight },
         renderedSize: { width: rectangle?.width, height: rectangle?.height },
-        expectedSize: size ? { width: size.width * scale, height: size.height * scale } : null,
+        expectedSize: { width: width * scale, height: height * scale },
       };
     });
     return () => zoomDiagnostics.delete(id);
-  }, [id, scale, preference, size, bounds]);
+  }, [id, scale, preference, width, height, bounds]);
   useEffect(() => {
     // Explicit dimensions avoid inherited Markdown image rules overriding zoom.
     const node = image.current;
-    if (!size || !node) return;
-    node.style.setProperty('width', `${size.width * scale}px`, 'important');
-    node.style.setProperty('height', `${size.height * scale}px`, 'important');
+    if (!node) return;
+    node.style.setProperty('width', `${width * scale}px`, 'important');
+    node.style.setProperty('height', `${height * scale}px`, 'important');
     node.style.setProperty('max-width', 'none', 'important');
     node.style.setProperty('max-height', 'none', 'important');
     if (preference === null) { viewport.current.scrollLeft = 0; viewport.current.scrollTop = 0; }
-  }, [size, scale, preference, fitRevision]);
+  }, [width, height, scale, preference, fitRevision]);
   // The empty parts of the viewport are the mask; ignore drags from the image.
   const maskPress = useRef(false);
   function isMask(target) {
@@ -132,13 +128,8 @@ function ZoomPreview({ url, t, id, onClose, onImageError, description }) {
     }}>
     <div ref={viewport} className="local-svg-zoom-viewport" role="region" tabIndex={0} aria-label={t('diagram')}>
       <div className="local-svg-zoom-surface">
-        <img ref={image} src={url} className="local-svg-zoom-image" alt={description} draggable={false}
-          style={size ? {} : { visibility: 'hidden' }} onError={onImageError}
-          onLoad={event => {
-            const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
-            if (!width || !height) onImageError();
-            else setSize({ width, height });
-          }} />
+        <img ref={image} src={resource.url} className="local-svg-zoom-image" alt={description}
+          draggable={false} onError={onImageError} />
       </div>
     </div>
     <button ref={closeButton} type="button" className="local-svg-button local-svg-zoom-close" onClick={onClose}
@@ -172,7 +163,6 @@ function SvgFence({ code, streaming, children, t }) {
   const [id] = useState(() => Symbol());
   const [owner, setOwner] = useState(null);
   const [view, setView] = useState('preview');
-  const [decoded, setDecoded] = useState(null);
   // Setup and cleanup own the same instance, including in React Strict Mode.
   useEffect(() => {
     const preview = createPreview();
@@ -190,15 +180,15 @@ function SvgFence({ code, streaming, children, t }) {
   const error = status === 'error';
   const current = ready || error ? snapshot : null;
   const preview = ready && view !== 'source';
-  const description = current?.title || t('diagram');
-  const failImage = () => owner.failImage(current.url);
+  const description = t('diagram');
+  const failImage = () => owner.failImage(current.image);
   useEffect(() => {
     diagnostics.set(id, {
       state: status, streaming, characters: code.length, reason: current?.reason,
-      view: preview ? 'preview' : 'source', imageLoaded: ready && decoded === current.url,
+      view: preview ? 'preview' : 'source', imageLoaded: ready,
     });
     return () => diagnostics.delete(id);
-  }, [id, current, code.length, preview, ready, decoded, status, streaming]);
+  }, [id, current, code.length, preview, ready, status, streaming]);
 
   if (status === 'source') return children;
   return <>
@@ -217,17 +207,13 @@ function SvgFence({ code, streaming, children, t }) {
             onClick={() => setView('zoom')}><Icon name="expand" /></button>}
         </div>
       </div> : <div className="local-svg-note" role={error ? 'alert' : 'status'}>
-        {t(error ? current.reason ?? 'unsupported' : 'loading')}
+        {t(error ? current.reason : 'loading')}
       </div>}
       {preview ? <button type="button" className="local-svg-image-button" onClick={() => setView('zoom')}
         aria-label={`${t('enlarge')} · ${description}`}>
-        <img key={current.url} src={current.url} alt={description} onError={failImage}
-          onLoad={({ currentTarget }) => {
-            if (currentTarget.naturalWidth && currentTarget.naturalHeight) setDecoded(current.url);
-            else failImage();
-          }} />
+        <img key={current.image.url} src={current.image.url} alt={description} draggable={false} onError={failImage} />
       </button> : children}
-      {preview && view === 'zoom' && <ZoomPreview key={current.url} url={current.url} t={t} id={id}
+      {preview && view === 'zoom' && <ZoomPreview key={current.image.url} resource={current.image} t={t} id={id}
         description={description} onImageError={failImage} onClose={() => setView('preview')} />}
     </figure>
   </>;
