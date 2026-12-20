@@ -63,15 +63,19 @@ dsh plugin --profile <profile> add /Users/wang/Workspace/projects/my-dsh-plugins
 - **无 key**：`available()` 只检查配置，不查 secret，所以 `web_search` 不会从请求里消失；调用时返回 `WEB_PROVIDER_CREDENTIAL_MISSING`。
 - **回滚**：禁用到本插件后，`web` 行仍指向 `exa-search` / `exa-fetch`，会报 `WEB_PROVIDER_CONFIGURED_MISSING`。回滚需同时移除本包 patch 中对 `web` 的覆盖（或把两个 provider 改回 `deepseek-official` / `http`）。
 
-## 验证
+## 开发与验证
 
-通用方法见 [仓库测试指南](<../docs/testing.md>)，结果可按 [验收模板](<../docs/templates/test-report.md>) 记录。以下语法检查不是行为测试；真实请求需另行确认授权范围。
+源码在 `src/index.ts`，`pnpm run build` 用 TypeScript 编译器生成已入库的 `dist/index.js`；修改源码后必须重新构建，不要手改产物。包入口指向新的构建产物，加载器使用的包名与插件条目没有变化。
+
+当前兼容与类型检查基线为 DSH `0.3.0-rc.4`（Cordis `4.2.1`、Schemastery `3.20.1`）。
+
+通用方法见 [仓库测试指南](<../docs/testing.md>)，结果可按 [验收模板](<../docs/templates/test-report.md>) 记录。
 
 ```bash
-# 语法检查
-node --check index.js
-
-# 安装后：确认 provider row 与 web pin
-# 在 Harness 中查询 Config.listConfigs（name: dsh-plugin-web-search-exa / entry: web）
-# 然后实际调用一次 web_search 和 web_fetch
+pnpm run typecheck
+pnpm run build
+node --check dist/index.js
+pnpm test
 ```
+
+行为测试在 `fetch` 边界返回受控响应，覆盖请求参数、搜索结果映射、抓取结果、错误码和取消路径；不发真实 Exa 请求。真实请求仍需另行确认授权范围，安装后还要在 Harness 中查询 `Config.listConfigs`（name: `dsh-plugin-web-search-exa` / entry: `web`），确认 provider row 与 web pin，再实际调用一次 `web_search` 和 `web_fetch`。

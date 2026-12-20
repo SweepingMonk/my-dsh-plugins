@@ -57,7 +57,7 @@
 ## 环境事实
 
 - 根目录没有 `package.json`、统一 test/CI 或工作区配置；不要在根目录跑 `npm test`，命令都在各插件目录内。
-- 各插件互相独立：`markdown-mermaid` 和 `markdown-svg` 是 Client 插件，源码在各自的 `src/`；`web-search-exa` 是 Node 插件，`index.js` 即源码；`opencode-console-reasoning` 是 Host 插件，`index.js` 与 `src/` 即源码。
+- 各插件互相独立：`markdown-mermaid` 和 `markdown-svg` 是 Client 插件，源码在各自的 `src/`；`web-search-exa` 是 Node 插件，源码在 `src/index.ts`；`opencode-console-reasoning` 是 Host 插件，`index.js` 与 `src/` 即源码。
 - 依赖默认已就绪，不自行触发安装；`docs/` 只放开发规范、方法论与报告模板，不存放代码。
 
 ## 工作目录与命令
@@ -68,14 +68,14 @@
 | --- | --- | --- | --- |
 | Chat Mermaid | `markdown-mermaid/` | `node build.mjs` 生成 `client.js` | `npm run typecheck`；`node --check client.js`；`node --test --test-timeout=5000 test/*.test.ts` |
 | Chat SVG | `markdown-svg/` | `node build.mjs` 生成 `client.js` | `node --check client.js`；`node --test --test-timeout=5000 test/*.test.mjs` |
-| Exa web search | `web-search-exa/` | 无构建步骤 | `node --check index.js`，仅语法检查，尚无行为测试 |
+| Exa web search | `web-search-exa/` | `pnpm run build` 生成 `dist/index.js` | `pnpm run typecheck`；`node --check dist/index.js`；`pnpm test` |
 | OpenCode console reasoning | `opencode-console-reasoning/` | 无构建步骤 | `node --check index.js`；`node --test --test-timeout=5000 test/*.test.mjs` |
 
 markdown-mermaid 另有 `npm run test:coverage`，参数见其 manifest；覆盖率只覆盖 `src/` 的核心模块。
 
 ## 易踩的坑
 
-- `markdown-mermaid/client.js` 和 `markdown-svg/client.js` 是 esbuild 产物且已入库：改 `src/` 后必须重新构建，不要手改产物。产物 smoke test 读的是已生成的 `client.js`，源码变化时先构建再测试。
+- `markdown-mermaid/client.js` 和 `markdown-svg/client.js` 是 esbuild 产物，`web-search-exa/dist/index.js` 是 tsc 产物，均已入库：改 `src/` 后必须重新构建，不要手改产物。产物 smoke test 读的是已生成的 `client.js`，源码变化时先构建再测试。
 - `web-search-exa` 的 patch 覆盖宿主 `web` 行固定 provider：只禁用或卸载插件会把该行留在 `exa-search` / `exa-fetch` 上并报 `WEB_PROVIDER_CONFIGURED_MISSING`，回滚须连同该行一起还原。
 - 测试只覆盖插件自身逻辑。宿主传参、生命周期与接入仍需单独验证；Chat Mermaid 和 Chat SVG 仅作用于 Chat 流，不涉及右侧文档预览。
 - `opencode-console-reasoning` 是唯一会写 `$DSH_HOME/cordis.patch.yml` 的插件：它只改 console 标记块内的 `llm-pi-ai` 行，而 `opencode-console` 每次 `setup`/`sync` 都重写该块，所以卸载插件不会撤销已写入的 `reasoningEfforts`，要让 console 原文回来须重跑一次 `sync`。改动它的代码后需重启 DSH 才会加载新模块（已安装 bundle 继续运行上一代模块），只有行配置与 patch 内容能热生效。

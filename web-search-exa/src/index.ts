@@ -16,8 +16,18 @@
 
 import z from '@deepseek-ai/schemastery'
 import { WebError } from '@deepseek-ai/dsh-web'
+import type {
+  WebFetchProvider,
+  WebFetchRequest,
+  WebFetchResult,
+  WebSearchProvider,
+  WebSearchRequest,
+  WebSearchResult,
+  WebSearchSource,
+} from '@deepseek-ai/dsh-web'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
+import type { Context } from '@deepseek-ai/cordis'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'web-search-exa'
@@ -58,36 +68,31 @@ export const Config = z.object({
   fetchLivecrawlTimeoutMs: z.number().step(1).min(1).default(15000),
 })
 
+/** Validated plugin configuration, including the schema defaults. */
+export type ExaConfig = ReturnType<typeof Config>
+
 /**
  * Exa's search provider. `available()` is a local, synchronous configuration
  * check; the API key is resolved per operation so a key stored or rotated
  * through the credentials service reaches the next search without a restart.
  */
-class ExaSearchProvider {
-  id = EXA_SEARCH_PROVIDER_ID
+class ExaSearchProvider implements WebSearchProvider {
+  readonly id = EXA_SEARCH_PROVIDER_ID
+  private readonly ctx: Context
+  private readonly config: ExaConfig
 
-  /**
-   * @param {import('@deepseek-ai/cordis').Context} ctx - provider context.
-   * @param {z.infer<typeof Config>} config - resolved plugin config.
-   */
-  constructor(ctx, config) {
+  constructor(ctx: Context, config: ExaConfig) {
     this.ctx = ctx
     this.config = config
   }
 
-  /** @returns {boolean} whether the endpoint is parseable; never checks a secret value. */
-  available() {
+  /** Whether the endpoint is parseable; never checks a secret value. */
+  available(): boolean {
     return URL.canParse(this.config.baseURL)
   }
 
-  /**
-   * Run one Exa search.
-   *
-   * @param {{ query: string, maxResults?: number }} request - the seam request.
-   * @param {AbortSignal} [signal] - caller cancellation.
-   * @returns {Promise<{ sources: Array<{ url: string, title?: string, snippet?: string, summary?: string, publishedAt?: string }>, truncated: boolean }>}
-   */
-  async search(request, signal) {
+  /** Run one Exa search. */
+  async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     throwIfAborted(signal)
     const config = this.config
     const query = typeof request.query === 'string' ? request.query.trim() : ''
@@ -100,7 +105,7 @@ class ExaSearchProvider {
       throw new WebError(`Exa search received an invalid result limit: ${String(request.maxResults)}`, 'WEB_PROVIDER_ERROR')
     }
 
-    const contents = {}
+    const contents: { highlights?: boolean; summary?: { query: string } } = {}
     if (config.searchHighlights) contents.highlights = true
     if (config.searchSummaries) contents.summary = { query }
 
@@ -127,31 +132,23 @@ class ExaSearchProvider {
  * follows. The body is already markdown-shaped, so it is declared as `text`;
  * `dsh-tool-web` must not run its HTML→markdown conversion over it.
  */
-class ExaFetchProvider {
-  id = EXA_FETCH_PROVIDER_ID
+class ExaFetchProvider implements WebFetchProvider {
+  readonly id = EXA_FETCH_PROVIDER_ID
+  private readonly ctx: Context
+  private readonly config: ExaConfig
 
-  /**
-   * @param {import('@deepseek-ai/cordis').Context} ctx - provider context.
-   * @param {z.infer<typeof Config>} config - resolved plugin config.
-   */
-  constructor(ctx, config) {
+  constructor(ctx: Context, config: ExaConfig) {
     this.ctx = ctx
     this.config = config
   }
 
-  /** @returns {boolean} whether the endpoint is parseable; never checks a secret value. */
-  available() {
+  /** Whether the endpoint is parseable; never checks a secret value. */
+  available(): boolean {
     return URL.canParse(this.config.baseURL)
   }
 
-  /**
-   * Retrieve one URL's readable content.
-   *
-   * @param {{ url: string }} request - the seam request.
-   * @param {AbortSignal} [signal] - caller cancellation.
-   * @returns {Promise<{ url: string, statusCode: number, body: { kind: 'text', content: string }, truncated: boolean }>}
-   */
-  async fetch(request, signal) {
+  /** Retrieve one URL's readable content. */
+  async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
     throwIfAborted(signal)
     const config = this.config
     const url = typeof request.url === 'string' ? request.url.trim() : ''
@@ -171,11 +168,8 @@ class ExaFetchProvider {
  * Validate the immutable config once, then register both providers. The
  * registrations are fiber-scoped, so disabling or removing this plugin also
  * removes both provider ids from `ctx.web`.
- *
- * @param {import('@deepseek-ai/cordis').Context} ctx - plugin context.
- * @param {z.infer<typeof Config>} config - validated plugin config.
  */
-export function apply(ctx, config) {
+export function apply(ctx: Context, config: ExaConfig): void {
   if (!URL.canParse(config.baseURL)) {
     throw new Error(`web-search-exa: baseURL is not a valid URL: ${config.baseURL}`)
   }
@@ -189,52 +183,38 @@ export function apply(ctx, config) {
   ctx.web.registerFetchProvider(new ExaFetchProvider(ctx, config))
 }
 
-/**
- * Project an Exa /search response into the seam's result vocabulary.
- *
- * @param {unknown} payload - untrusted JSON from Exa.
- * @param {z.infer<typeof Config>} config - resolved plugin config.
- * @returns {{ sources: Array<Record<string, string>>, truncated: boolean }} the seam result.
- */
-function mapSearchResponse(payload, config) {
+/** Project an Exa /search response into the seam's result vocabulary. */
+function mapSearchResponse(payload: unknown, config: ExaConfig): WebSearchResult {
   if (!isRecord(payload) || !Array.isArray(payload.results)) {
     throw new WebError('Exa returned an invalid search response', 'WEB_PROVIDER_ERROR')
   }
-  const sources = []
-  const seen = new Set()
+  const sources: WebSearchSource[] = []
+  const seen = new Set<string>()
   for (const item of payload.results) {
     if (!isRecord(item) || typeof item.url !== 'string' || !isHttpUrl(item.url) || seen.has(item.url)) continue
     seen.add(item.url)
-    const source = { url: item.url }
     const title = nonEmptyString(item.title)
-    if (title !== undefined) source.title = title
     const snippet = snippetOf(item, config.searchMaxSnippetChars)
-    if (snippet !== undefined) source.snippet = snippet
-    if (config.searchSummaries) {
-      const summary = nonEmptyString(item.summary)
-      if (summary !== undefined) source.summary = summary
-    }
+    const summary = config.searchSummaries ? nonEmptyString(item.summary) : undefined
     const publishedAt = dateOf(item.publishedDate)
-    if (publishedAt !== undefined) source.publishedAt = publishedAt
-    sources.push(source)
+    sources.push({
+      url: item.url,
+      ...(title === undefined ? {} : { title }),
+      ...(snippet === undefined ? {} : { snippet }),
+      ...(summary === undefined ? {} : { summary }),
+      ...(publishedAt === undefined ? {} : { publishedAt }),
+    })
   }
   return { sources, truncated: false }
 }
 
-/**
- * Project an Exa /contents response into the seam's fetch result.
- *
- * @param {unknown} payload - untrusted JSON from Exa.
- * @param {string} requestedUrl - the URL the caller asked for.
- * @param {z.infer<typeof Config>} config - resolved plugin config.
- * @returns {{ url: string, statusCode: number, body: { kind: 'text', content: string }, truncated: boolean }} the seam result.
- */
-function mapContentsResponse(payload, requestedUrl, config) {
+/** Project an Exa /contents response into the seam's fetch result. */
+function mapContentsResponse(payload: unknown, requestedUrl: string, config: ExaConfig): WebFetchResult {
   if (!isRecord(payload) || !Array.isArray(payload.results)) {
     throw new WebError('Exa returned an invalid contents response', 'WEB_PROVIDER_ERROR')
   }
   const statuses = Array.isArray(payload.statuses) ? payload.statuses.filter(isRecord) : []
-  const status = statuses.length === 1
+  const status: Record<string, unknown> | undefined = statuses.length === 1
     ? statuses[0]
     : statuses.find((candidate) => candidate.id === requestedUrl)
   if (status !== undefined && status.status !== 'success') {
@@ -268,13 +248,8 @@ function mapContentsResponse(payload, requestedUrl, config) {
  * The managed credentials service is authoritative and itself layers the
  * launching environment, project `.env`, and user `.env` underneath; the
  * launch-environment lookup is the fallback when that service is absent.
- *
- * @param {import('@deepseek-ai/cordis').Context} ctx - provider context.
- * @param {z.infer<typeof Config>} config - resolved plugin config.
- * @param {AbortSignal} [signal] - caller cancellation.
- * @returns {Promise<string | undefined>} the key, or undefined when none is configured.
  */
-async function resolveApiKey(ctx, config, signal) {
+async function resolveApiKey(ctx: Context, config: ExaConfig, signal?: AbortSignal): Promise<string | undefined> {
   if (config.apiKey !== undefined && config.apiKey.length > 0) return config.apiKey
   const ref = credentialRef(config.apiKeyEnv)
   const credentials = ctx.get('credentials')
@@ -292,17 +267,14 @@ async function resolveApiKey(ctx, config, signal) {
   return undefined
 }
 
-/**
- * POST one JSON request to Exa and decode the response.
- *
- * @param {import('@deepseek-ai/cordis').Context} ctx - provider context.
- * @param {z.infer<typeof Config>} config - resolved plugin config.
- * @param {string} path - endpoint path, such as `/search`.
- * @param {Record<string, unknown>} body - JSON request body.
- * @param {AbortSignal} [signal] - caller cancellation.
- * @returns {Promise<unknown>} parsed JSON.
- */
-async function postJson(ctx, config, path, body, signal) {
+/** POST one JSON request to Exa and decode the response. */
+async function postJson(
+  ctx: Context,
+  config: ExaConfig,
+  path: string,
+  body: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<unknown> {
   const apiKey = await resolveApiKey(ctx, config, signal)
   if (apiKey === undefined) throw missingApiKey(config)
   throwIfAborted(signal)
@@ -353,11 +325,8 @@ async function postJson(ctx, config, path, body, signal) {
  * Build the actionable missing-key failure. `available()` intentionally does
  * not check the secret value, so this error is how a keyless deployment learns
  * what to configure instead of seeing a generic "provider unavailable".
- *
- * @param {z.infer<typeof Config>} config - resolved plugin config.
- * @returns {WebError} the structured failure.
  */
-function missingApiKey(config) {
+function missingApiKey(config: ExaConfig): WebError {
   return new WebError(
     `Exa has no API key. Set ${config.apiKeyEnv} in the launching environment (or ~/.dsh/.env), or set "apiKey" in the web-search-exa plugin config, then retry.`,
     'WEB_PROVIDER_CREDENTIAL_MISSING',
@@ -367,12 +336,8 @@ function missingApiKey(config) {
 /**
  * Read a response body under the size bound, mapping cancellation and oversize
  * failures to stable web errors.
- *
- * @param {Response} response - the upstream response.
- * @param {AbortSignal} [signal] - caller cancellation.
- * @returns {Promise<string>} the body text.
  */
-async function readResponseText(response, signal) {
+async function readResponseText(response: Response, signal?: AbortSignal): Promise<string> {
   let text
   try {
     text = await response.text()
@@ -387,30 +352,25 @@ async function readResponseText(response, signal) {
 }
 
 /** Throw the provider's stable cancellation error when the caller already aborted. */
-function throwIfAborted(signal) {
+function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted === true) throw aborted(signal)
 }
 
 /** Build the provider's stable cancellation error while retaining the caller's reason. */
-function aborted(signal, fallback) {
+function aborted(signal: AbortSignal | undefined, fallback?: unknown): WebError {
   return new WebError('Exa web request aborted', 'WEB_ABORTED', {
     cause: signal?.aborted === true ? signal.reason : fallback,
   })
 }
 
 /** Render one error without leaking a response body or a credential. */
-function describeError(error) {
+function describeError(error: unknown): string {
   if (error instanceof Error) return error.message
   return String(error)
 }
 
-/**
- * Extract a short, human-readable upstream error detail.
- *
- * @param {string} text - response body text.
- * @returns {string | undefined} the detail, capped for the tool result.
- */
-function errorDetail(text) {
+/** Extract a short, human-readable upstream error detail. */
+function errorDetail(text: string): string | undefined {
   const trimmed = text.trim()
   if (trimmed.length === 0) return undefined
   try {
@@ -428,12 +388,12 @@ function errorDetail(text) {
 }
 
 /** Whether a value is a plain, non-array object. */
-function isRecord(value) {
+function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** Whether a string is an absolute http(s) URL. */
-function isHttpUrl(value) {
+function isHttpUrl(value: string): boolean {
   try {
     const url = new URL(value)
     return url.protocol === 'http:' || url.protocol === 'https:'
@@ -443,7 +403,7 @@ function isHttpUrl(value) {
 }
 
 /** Trimmed non-empty string, or undefined. */
-function nonEmptyString(value) {
+function nonEmptyString(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const trimmed = value.trim()
   return trimmed.length > 0 ? trimmed : undefined
@@ -453,9 +413,9 @@ function nonEmptyString(value) {
  * Build one source excerpt: joined highlights when Exa returned them, else the
  * page text prefix, whitespace-collapsed and clipped to the configured cap.
  */
-function snippetOf(item, maxChars) {
+function snippetOf(item: Record<string, unknown>, maxChars: number): string | undefined {
   const highlights = Array.isArray(item.highlights)
-    ? item.highlights.filter((highlight) => typeof highlight === 'string' && highlight.trim().length > 0)
+    ? item.highlights.filter((highlight): highlight is string => typeof highlight === 'string' && highlight.trim().length > 0)
     : []
   const raw = highlights.length > 0
     ? highlights.join(' … ')
@@ -466,14 +426,14 @@ function snippetOf(item, maxChars) {
 }
 
 /** Reduce an ISO timestamp to its calendar date; omit unparseable values. */
-function dateOf(value) {
+function dateOf(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const match = /^(\d{4}-\d{2}-\d{2})/u.exec(value)
   return match === null ? undefined : match[1]
 }
 
 /** Clip text to a character count without splitting a surrogate pair. */
-function clip(text, max) {
+function clip(text: string, max: number): string {
   if (text.length <= max) return text
   return `${Array.from(text).slice(0, Math.max(1, max - 1)).join('')}…`
 }

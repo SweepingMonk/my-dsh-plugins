@@ -119,13 +119,16 @@ node --test --test-timeout=5000 test/*.test.ts
 
 ### Exa web search
 
-目前 [manifest](<../web-search-exa/package.json>) 没有自动测试脚本。现有语法检查如下，工作目录为 `web-search-exa`：
+工作目录为 `web-search-exa`。源码是 TypeScript（`src/index.ts`），构建产物 `dist/index.js` 入库；先运行构建，确保交付入口由当前源码生成。`pnpm test` 直接用 Node 执行 TypeScript 测试，在工作区的 `fetch` 边界注入受控响应：
 
 ```sh
-node --check index.js
+pnpm run typecheck
+pnpm run build
+node --check dist/index.js
+pnpm test
 ```
 
-这不证明搜索/抓取正确。真实请求及宿主验证按 [插件说明](<../web-search-exa/README.md>)，在授权范围内另行执行并报告。新增逻辑时，优先在外部请求 seam 增加可控测试；本文档不代表它已经具备行为测试。
+行为测试覆盖搜索/抓取请求参数、结果映射、错误与取消，不发真实 Exa 请求，也不验证宿主接入；真实请求及宿主验证按 [插件说明](<../web-search-exa/README.md>)，在授权范围内另行执行并报告。
 
 ## 7. 交付结论
 
