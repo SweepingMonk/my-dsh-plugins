@@ -1,31 +1,19 @@
-# Exa web search for DeepSeek Harness
+# Exa for DeepSeek Harness
 
-为内置的 `web_search` / `web_fetch` 提供 **Exa** 后端。它是一个 Provider 层替换：工具名、参数、提示词、HTML→Markdown、截断和结果卡片都继续由 `@deepseek-ai/dsh-tool-web` 提供，本包只替换 `ctx.web` 背后的搜索与抓取实现。
+为内置的 `web_search` / `web_fetch` 提供可选的 **Exa** 后端。插件默认加载，只向 `ctx.web` 注册提供方，不覆盖宿主 `web` 配置。工具参数和结果卡片仍由 `@deepseek-ai/dsh-tool-web` 提供。
 
-## 它替换了什么
+## 安装与选择后端
 
-| 能力 | 原实现 | 本包 |
-|---|---|---|
-| `web_search` | `deepseek-official`（一次搜索 = 一次 Messages 模型调用） | `exa-search` → `POST https://api.exa.ai/search` |
-| `web_fetch` | `http`（匿名 HTTP + 工具层 HTML→Markdown） | `exa-fetch` → `POST https://api.exa.ai/contents` |
+在 Harness 的**插件 → 添加插件**中选择本目录。配置 `EXA_API_KEY` 后，打开**插件 → 官方 → 网页搜索与获取**，按需选择搜索或获取提供方并保存，两项可独立设置。
 
-`ctx.web` 的 provider 选择由宿主 `web` 行固定：
+| 工具 | 菜单名称 | 配置 ID | Exa 接口 |
+|---|---|---|---|
+| `web_search` | Exa Search | `exa-search` | `POST https://api.exa.ai/search` |
+| `web_fetch` | Exa Contents | `exa-fetch` | `POST https://api.exa.ai/contents` |
 
-```yaml
-- id: web
-  name: '@deepseek-ai/dsh-web'
-  config:
-    searchProvider: exa-search
-    fetchProvider: exa-fetch
-```
+**从旧版升级**：新版不再强制使用 Exa。若之前依赖插件的默认覆盖，更新生效后请检查上述两项；要继续使用 Exa，请显式选中对应提供方。插件不会清除用户另行保存的选择。
 
-## 安装
-
-```bash
-dsh plugin --profile <profile> add /Users/wang/Workspace/projects/my-dsh-plugins/web-search-exa
-```
-
-或在 Harness 里用 `plugin_manager` 的 `install_bundle`，target 指向本目录。安装会立即影响该 profile 的所有会话。
+DSH `0.3.0-rc.4` 优先使用 `web.searchProvider` / `web.fetchProvider`，未设置时读取对应的 `DSH_WEB_SEARCH_PROVIDER` / `DSH_WEB_FETCH_PROVIDER` 环境变量。若仍未指定，搜索优先使用当前模型路由对应的可用 DeepSeek 后端；没有可用的优先项时，搜索和抓取都会自动使用唯一可用的提供方（可能是 Exa），多个可用则报 `WEB_PROVIDER_AMBIGUOUS`，需手动选择。
 
 ## 密钥
 
@@ -35,7 +23,7 @@ dsh plugin --profile <profile> add /Users/wang/Workspace/projects/my-dsh-plugins
 2. `ctx.credentials`（Models 页面写入的 `.credentials.yaml`，其下再叠加进程环境、项目 `.env`、`~/.dsh/.env`）；
 3. 启动环境快照（`launchEnvironmentOf`）。
 
-本机当前 `~/.dsh/.env` 已提供 `EXA_API_KEY`，无需额外配置。没有 key 时工具仍然可见，调用会返回可操作的 `Error: Exa has no API key...`。
+可在启动环境或 `~/.dsh/.env` 中设置 `EXA_API_KEY`。注册时不读取密钥，只有调用 Exa 时才会解析。
 
 ## 配置
 
@@ -60,8 +48,8 @@ dsh plugin --profile <profile> add /Users/wang/Workspace/projects/my-dsh-plugins
 - **搜索结果**：`sources[]` 来自 Exa `results[]`；`snippet` 取 highlights（否则取正文前缀），`publishedAt` 取日历日期。`content`（模型可见的“answer”）不填，工具只列来源。
 - **抓取结果**：Exa `/contents` 返回的是正文，不暴露目标页 HTTP 状态和重定向链，因此成功统一报告 `HTTP 200`，`body.kind = 'text'`（避免工具层二次做 HTML→Markdown）。
 - **取消**：调用方 `AbortSignal` 与 provider 超时合并；取消映射为 `WEB_ABORTED`。
-- **无 key**：`available()` 只检查配置，不查 secret，所以 `web_search` 不会从请求里消失；调用时返回 `WEB_PROVIDER_CREDENTIAL_MISSING`。
-- **回滚**：禁用到本插件后，`web` 行仍指向 `exa-search` / `exa-fetch`，会报 `WEB_PROVIDER_CONFIGURED_MISSING`。回滚需同时移除本包 patch 中对 `web` 的覆盖（或把两个 provider 改回 `deepseek-official` / `http`）。
+- **无密钥**：`available()` 只检查配置。若选中 Exa 但未提供密钥，调用时返回 `WEB_PROVIDER_CREDENTIAL_MISSING`。
+- **禁用或卸载**：若已在设置、部署配置或环境变量中指定 Exa，请先切回其他可用后端。插件卸载只撤销注册；仍指向 Exa 的调用会报 `WEB_PROVIDER_CONFIGURED_MISSING`。
 
 ## 开发与验证
 
@@ -78,4 +66,4 @@ node --check dist/index.js
 pnpm test
 ```
 
-行为测试在 `fetch` 边界返回受控响应，覆盖请求参数、搜索结果映射、抓取结果、错误码和取消路径；不发真实 Exa 请求。真实请求仍需另行确认授权范围，安装后还要在 Harness 中查询 `Config.listConfigs`（name: `dsh-plugin-web-search-exa` / entry: `web`），确认 provider row 与 web pin，再实际调用一次 `web_search` 和 `web_fetch`。
+测试检查 Bundle 不覆盖宿主配置，并在隔离的 Cordis 和 `WebRuntime` 中验证注册、选择与卸载。请求参数、结果映射、错误码和取消路径使用受控的 `fetch` 响应，不发真实 Exa 请求。实际安装后，在「网页搜索与获取」中确认两个选项可见且原有显式选择未变；真实请求需另行授权。

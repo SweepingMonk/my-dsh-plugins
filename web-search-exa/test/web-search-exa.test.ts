@@ -1,27 +1,23 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test, { type TestContext } from 'node:test'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import {
   WebError,
+  WebRuntime,
   type WebFetchProvider,
   type WebSearchProvider,
   type WebSearchSource,
 } from '@deepseek-ai/dsh-web'
-import {
-  apply,
-  Config,
-  EXA_FETCH_PROVIDER_ID,
-  EXA_SEARCH_PROVIDER_ID,
-  type ExaConfig,
-} from '../src/index.ts'
+import * as plugin from '../src/index.ts'
 
 const TEST_KEY = 'exa-test-key'
 
-function configOf(overrides: Partial<ExaConfig> = {}): ExaConfig {
-  return Config({ apiKey: TEST_KEY, ...overrides })
+function configOf(overrides: Partial<plugin.ExaConfig> = {}): plugin.ExaConfig {
+  return plugin.Config({ apiKey: TEST_KEY, ...overrides })
 }
 
-function registerPlugin(overrides: Partial<ExaConfig> = {}) {
+function registerPlugin(overrides: Partial<plugin.ExaConfig> = {}) {
   const config = configOf(overrides)
   let search: WebSearchProvider | undefined
   let fetch: WebFetchProvider | undefined
@@ -41,7 +37,7 @@ function registerPlugin(overrides: Partial<ExaConfig> = {}) {
     },
   } as unknown as Context
 
-  apply(ctx, config)
+  plugin.apply(ctx, config)
   assert.ok(search)
   assert.ok(fetch)
   return { config, search, fetch }
@@ -87,13 +83,62 @@ function hasCode(code: string) {
   }
 }
 
-test('apply registers both providers under the ids pinned by the bundle', () => {
+test('bundle inserts an enabled Exa plugin without configuring the host web row', async () => {
+  const patch = await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+  assert.match(patch, /- insert:/)
+  assert.match(patch, /name:\s*dsh-plugin-web-search-exa/)
+  assert.doesNotMatch(patch, /searchProvider|fetchProvider|\bid:\s*['"]?web['"]?\s*$|disabled:\s*true/m)
+})
+
+test('apply registers both providers under their public ids', () => {
   const { search, fetch } = registerPlugin()
 
-  assert.equal(search.id, EXA_SEARCH_PROVIDER_ID)
-  assert.equal(fetch.id, EXA_FETCH_PROVIDER_ID)
+  assert.equal(search.id, 'exa-search')
+  assert.equal(fetch.id, 'exa-fetch')
   assert.equal(search.available(), true)
   assert.equal(fetch.available(), true)
+})
+
+test('mounting and unloading Exa preserves both explicit host choices', async (t) => {
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  await ctx.plugin(WebRuntime, { searchProvider: 'existing', fetchProvider: 'http' })
+  const { web } = ctx
+  web.registerSearchProvider({
+    id: 'existing', available: () => true,
+    search: async () => ({ content: 'existing', sources: [], truncated: false }),
+  })
+  web.registerFetchProvider({
+    id: 'http', available: () => true,
+    fetch: async ({ url }) => ({ url, statusCode: 204, body: { kind: 'text', content: '' }, truncated: false }),
+  })
+  const before = web.listProviders()
+  const calls = stubFetch(t, () => jsonResponse({ results: [] }))
+  const fiber = ctx.plugin(plugin, { apiKey: TEST_KEY })
+  await fiber
+  const providers = web.listProviders()
+  assert.equal(providers.search.find(p => p.id === 'exa-search')?.title, 'Exa Search')
+  assert.equal(providers.fetch.find(p => p.id === 'exa-fetch')?.title, 'Exa Contents')
+  assert.equal((await web.search({ query: 'test' })).content, 'existing')
+  assert.equal((await web.fetch({ url: 'https://example.test/' })).statusCode, 204)
+  assert.equal(calls.length, 0)
+  await fiber.dispose()
+  assert.deepEqual(web.listProviders(), before)
+})
+
+test('explicit Exa selections work until the plugin is unloaded', async (t) => {
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  await ctx.plugin(WebRuntime, { searchProvider: 'exa-search', fetchProvider: 'exa-fetch' })
+  const url = 'https://example.test/'
+  stubFetch(t, () => jsonResponse({ results: [{ url, text: 'article' }] }))
+  const fiber = ctx.plugin(plugin, { apiKey: TEST_KEY })
+  await fiber
+  assert.equal((await ctx.web.search({ query: 'test' })).sources[0].url, url)
+  assert.equal((await ctx.web.fetch({ url })).body.content, 'article')
+  await fiber.dispose()
+  await assert.rejects(ctx.web.search({ query: 'test' }), hasCode('WEB_PROVIDER_CONFIGURED_MISSING'))
+  await assert.rejects(ctx.web.fetch({ url }), hasCode('WEB_PROVIDER_CONFIGURED_MISSING'))
 })
 
 test('apply rejects an invalid baseURL, search type, or credential reference', () => {

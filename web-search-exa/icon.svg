@@ -1,6 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Exa web search">
-  <rect width="64" height="64" rx="14" fill="#0b1220"/>
-  <circle cx="28" cy="28" r="13" fill="none" stroke="#38bdf8" stroke-width="5"/>
-  <path d="M38 38l11 11" stroke="#38bdf8" stroke-width="6" stroke-linecap="round"/>
-  <path d="M23 23h10M23 28h10M23 33h6" stroke="#e2e8f0" stroke-width="2.5" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none" role="img" aria-label="Exa">
+  <defs>
+    <linearGradient id="exa-search-ring" x1="9" y1="9" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#45C9E7"/>
+      <stop offset="1" stop-color="#507AF0"/>
+    </linearGradient>
+  </defs>
+  <path d="M21.5 21.5 27 27" stroke="#507AF0" stroke-width="3.5" stroke-linecap="round"/>
+  <circle cx="16" cy="16" r="7.25" stroke="url(#exa-search-ring)" stroke-width="3"/>
+  <path d="M13 14.25h6M13 17.75h4" stroke="#507AF0" stroke-width="1.75" stroke-linecap="round"/>
 </svg>

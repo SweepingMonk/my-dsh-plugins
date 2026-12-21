@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Exa web search",
-    "description": "Exa-backed search and fetch providers for the built-in web_search and web_fetch tools."
+    "title": "Exa",
+    "description": "Adds web search and text extraction without overriding your settings. Set EXA_API_KEY, then choose Exa Search for search or Exa Contents for fetch under Web search and fetch. DSH may also select Exa automatically. Requests send queries or URLs to Exa. If you selected Exa, switch providers before disabling the plugin."
   }
 }

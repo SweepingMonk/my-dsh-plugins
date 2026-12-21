@@ -81,7 +81,7 @@ markdown-mermaid 另有 `npm run test:coverage`，参数见其 manifest；覆盖
 ## 易踩的坑
 
 - `markdown-mermaid/client.js` 和 `markdown-svg/client.js` 是 esbuild 产物，Exa 和 AnySearch 在上表列出的 `dist/` 文件是 tsc 产物。构建产物随源码入库：改 `src/` 后必须重新构建，不要手改产物。产物 smoke test 依赖已生成的文件，源码变化时先构建再测试。
-- `web-search-exa` 的 patch 覆盖宿主 `web` 行固定 provider：只禁用或卸载插件会把该行留在 `exa-search` / `exa-fetch` 上并报 `WEB_PROVIDER_CONFIGURED_MISSING`，回滚须连同该行一起还原。
+- `web-search-exa` 只注册 `exa-search` 和 `exa-fetch`，不覆盖宿主 `web` 行。若已显式指定 Exa，禁用或卸载前先切回其他可用后端，否则会报 `WEB_PROVIDER_CONFIGURED_MISSING`。
 - `web-search-anysearch` 只注册 `anysearch-search` 和 `anysearch-fetch`，不覆盖宿主 `web` 行。若已手动选用，禁用或卸载前先将对应字段切回其他可用后端。
 - Chat Mermaid 和 Chat SVG 仅作用于 Chat 流，不涉及右侧文档预览。
 - `opencode-console-reasoning` 是唯一会写 `$DSH_HOME/cordis.patch.yml` 的插件：它只改 console 标记块内的 `llm-pi-ai` 行，而 `opencode-console` 每次 `setup`/`sync` 都重写该块，所以卸载插件不会撤销已写入的 `reasoningEfforts`，要让 console 原文回来须重跑一次 `sync`。改动它的代码后需重启 DSH 才会加载新模块（已安装 bundle 继续运行上一代模块），只有行配置与 patch 内容能热生效。

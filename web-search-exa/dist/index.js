@@ -21,7 +21,7 @@ import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment';
 export const name = 'web-search-exa';
 /** The web seam both providers register into. */
 export const inject = ['web'];
-/** Stable ids pinned by this bundle's patch. */
+/** Stable ids for the host's search and fetch provider selectors. */
 export const EXA_SEARCH_PROVIDER_ID = 'exa-search';
 export const EXA_FETCH_PROVIDER_ID = 'exa-fetch';
 /** Default Exa REST origin. */
@@ -55,6 +55,7 @@ export const Config = z.object({
  */
 class ExaSearchProvider {
     id = EXA_SEARCH_PROVIDER_ID;
+    title = 'Exa Search';
     ctx;
     config;
     constructor(ctx, config) {
@@ -106,6 +107,7 @@ class ExaSearchProvider {
  */
 class ExaFetchProvider {
     id = EXA_FETCH_PROVIDER_ID;
+    title = 'Exa Contents';
     ctx;
     config;
     constructor(ctx, config) {

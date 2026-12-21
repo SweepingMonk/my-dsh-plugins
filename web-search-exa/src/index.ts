@@ -35,7 +35,7 @@ export const name = 'web-search-exa'
 /** The web seam both providers register into. */
 export const inject = ['web']
 
-/** Stable ids pinned by this bundle's patch. */
+/** Stable ids for the host's search and fetch provider selectors. */
 export const EXA_SEARCH_PROVIDER_ID = 'exa-search'
 export const EXA_FETCH_PROVIDER_ID = 'exa-fetch'
 
@@ -78,6 +78,7 @@ export type ExaConfig = ReturnType<typeof Config>
  */
 class ExaSearchProvider implements WebSearchProvider {
   readonly id = EXA_SEARCH_PROVIDER_ID
+  readonly title = 'Exa Search'
   private readonly ctx: Context
   private readonly config: ExaConfig
 
@@ -134,6 +135,7 @@ class ExaSearchProvider implements WebSearchProvider {
  */
 class ExaFetchProvider implements WebFetchProvider {
   readonly id = EXA_FETCH_PROVIDER_ID
+  readonly title = 'Exa Contents'
   private readonly ctx: Context
   private readonly config: ExaConfig
 

@@ -1,6 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
-  <path d="M7 25C7 11 29 25 29 11" stroke="#3377BE" stroke-width="2.6" stroke-linecap="round"/>
-  <path d="M11 10L25 26" stroke="#49A7AB" stroke-width="1.6"/>
-  <g fill="#49A7AB"><circle cx="11" cy="10" r="2.5"/><circle cx="25" cy="26" r="2.5"/></g>
-  <g fill="#3377BE"><rect x="4.5" y="22.5" width="5" height="5" rx="1"/><rect x="26.5" y="8.5" width="5" height="5" rx="1"/></g>
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none" role="img" aria-label="Chat SVG">
+  <path d="M9.5 11h17" stroke="#38B9B0" stroke-width="2"/>
+  <g fill="#38B9B0">
+    <circle cx="9.5" cy="11" r="2"/>
+    <circle cx="26.5" cy="11" r="2"/>
+  </g>
+  <path d="M9.5 25C14 20 9.5 11 18 11S22 20 26.5 25" stroke="#608CF0" stroke-width="2.75"/>
+  <g fill="#5269E1">
+    <rect x="7" y="22.5" width="5" height="5" rx="1"/>
+    <rect x="15" y="8" width="6" height="6" rx="1.25"/>
+    <rect x="24" y="22.5" width="5" height="5" rx="1"/>
+  </g>
 </svg>
