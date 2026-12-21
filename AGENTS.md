@@ -12,6 +12,7 @@
 - 新增能力前，先通过运行时检查、官方文档和对应版本源码核实 DSH 已有的 Service、Event、Slot、标准属性及生命周期机制，不凭名称猜测契约或重复实现宿主能力。
 - 优先使用宿主公开的扩展机制。缺少合适的扩展点时，先说明限制与替代方案，不通过侵入宿主 DOM、依赖私有实现或占用无关 Slot 绕过限制。
 - 涉及 Client 界面时先读 [插件 UI 规范](<docs/ui-guidelines.md>)。以目标版本 DSH 的同类原生界面为设计基准，不以仓库已有插件为样板；方案中注明官方参照、差异原因和适用的 UI 验收项。
+- 新增插件或修改插件图标时，包括纯 Host 插件，先读 `dsh-doc` 的 `references/artwork.md`，参考目标版本 DSH 中 2～3 个同类原生插件图标。首次交付时对齐画布、视觉尺寸、留白、线条粗细与配色风格，不在 SVG 中重复绘制宿主提供的圆角容器和背景。
 - 复述要解决的问题，列出不确定点：与描述冲突之处、存在多种合理行为的地方、涉及接口、兼容、数据或权限的部分。
 - 会改变外部行为或实现路径的不确定点必须先问，不能假设后直接实现；细小的、可回退的选择可先声明假设继续，但须写进方案。
 - 明确本次不做什么，不顺手扩大范围。
@@ -36,6 +37,8 @@
 ### 模块职责与抽象
 
 - 从真实调用方、调用频率、数据流和生命周期出发设计模块，不为未经确认的未来需求预留复杂度。
+- 将能力注册与默认策略分离。新增 Provider 时默认只注册能力，由宿主或用户决定使用哪个 Provider；未经明确要求，不通过 Bundle Patch 覆盖宿主的默认选择。区分“不修改默认配置”和“禁止宿主自动选择”，核实宿主的自动选择规则、配置优先级及禁用、卸载后的行为。
+- 参考第三方插件时，区分复用设计、复用源码和引入运行时依赖。先理解协议、关键行为、异常处理与边界条件，不因对方导出了可用模块就直接依赖整个插件包。权衡复用收益、传递依赖、宿主兼容性和长期维护成本；仅需少量能力且独立实现成本可控时，优先保持插件独立。
 - 依赖注入不等于解耦。若调用方仍需理解与其职责无关的平台、框架、I/O 或渲染细节，重新审视 seam，把具体操作留给相应的 adapter。
 - 用小而完整的 interface 隐藏复杂实现。明确成功后结果能否直接使用、失败和取消意味着什么、何时转移所有权，不让调用方猜测内部执行步骤。
 - 新增中间层前，问一句：删掉它，哪些复杂度会回到调用方？若只剩参数包装或调用转发，不要为此引入有状态模块。以降低整体理解成本为目标，不以文件行数或模块数量衡量重构成效。
@@ -58,6 +61,7 @@
 
 - 根目录没有 `package.json`、统一 test/CI 或工作区配置；不要在根目录跑 `npm test`，命令都在各插件目录内。
 - 各插件互相独立：`markdown-mermaid` 和 `markdown-svg` 是 Client 插件，源码在各自的 `src/`；`web-search-exa` 是 Node 插件，源码在 `src/index.ts`；`opencode-console-reasoning` 是 Host 插件，`index.js` 与 `src/` 即源码。
+- `web-search-anysearch` 是独立 Host 插件，源码在 `src/index.ts` 和 `src/client.ts`，直接调用 AnySearch REST API，不依赖官方插件包。
 - 依赖默认已就绪，不自行触发安装；`docs/` 只放开发规范、方法论与报告模板，不存放代码。
 
 ## 工作目录与命令
@@ -69,15 +73,17 @@
 | Chat Mermaid | `markdown-mermaid/` | `node build.mjs` 生成 `client.js` | `npm run typecheck`；`node --check client.js`；`node --test --test-timeout=5000 test/*.test.ts` |
 | Chat SVG | `markdown-svg/` | `node build.mjs` 生成 `client.js` | `node --check client.js`；`node --test --test-timeout=5000 test/*.test.mjs` |
 | Exa web search | `web-search-exa/` | `pnpm run build` 生成 `dist/index.js` | `pnpm run typecheck`；`node --check dist/index.js`；`pnpm test` |
+| AnySearch web search | `web-search-anysearch/` | `pnpm run build` 生成 `dist/index.js` 和 `dist/client.js` | `pnpm run typecheck`；`node --check dist/index.js`；`node --check dist/client.js`；`pnpm test` |
 | OpenCode console reasoning | `opencode-console-reasoning/` | 无构建步骤 | `node --check index.js`；`node --test --test-timeout=5000 test/*.test.mjs` |
 
 markdown-mermaid 另有 `npm run test:coverage`，参数见其 manifest；覆盖率只覆盖 `src/` 的核心模块。
 
 ## 易踩的坑
 
-- `markdown-mermaid/client.js` 和 `markdown-svg/client.js` 是 esbuild 产物，`web-search-exa/dist/index.js` 是 tsc 产物，均已入库：改 `src/` 后必须重新构建，不要手改产物。产物 smoke test 读的是已生成的 `client.js`，源码变化时先构建再测试。
+- `markdown-mermaid/client.js` 和 `markdown-svg/client.js` 是 esbuild 产物，Exa 和 AnySearch 在上表列出的 `dist/` 文件是 tsc 产物。构建产物随源码入库：改 `src/` 后必须重新构建，不要手改产物。产物 smoke test 依赖已生成的文件，源码变化时先构建再测试。
 - `web-search-exa` 的 patch 覆盖宿主 `web` 行固定 provider：只禁用或卸载插件会把该行留在 `exa-search` / `exa-fetch` 上并报 `WEB_PROVIDER_CONFIGURED_MISSING`，回滚须连同该行一起还原。
-- 测试只覆盖插件自身逻辑。宿主传参、生命周期与接入仍需单独验证；Chat Mermaid 和 Chat SVG 仅作用于 Chat 流，不涉及右侧文档预览。
+- `web-search-anysearch` 只注册 `anysearch-search` 和 `anysearch-fetch`，不覆盖宿主 `web` 行。若已手动选用，禁用或卸载前先将对应字段切回其他可用后端。
+- Chat Mermaid 和 Chat SVG 仅作用于 Chat 流，不涉及右侧文档预览。
 - `opencode-console-reasoning` 是唯一会写 `$DSH_HOME/cordis.patch.yml` 的插件：它只改 console 标记块内的 `llm-pi-ai` 行，而 `opencode-console` 每次 `setup`/`sync` 都重写该块，所以卸载插件不会撤销已写入的 `reasoningEfforts`，要让 console 原文回来须重跑一次 `sync`。改动它的代码后需重启 DSH 才会加载新模块（已安装 bundle 继续运行上一代模块），只有行配置与 patch 内容能热生效。
 - 语法检查通过不等于功能正确，安装成功也不等于 UI 生效。接口基线以各插件 README 记录的 DSH 版本为准，升级后重新核对。
 - 本地目录安装的插件原地更新后，重复 `install_bundle` 可能返回 `already-installed`。按当前插件管理器返回的 `nextStep` 选择重载方式，不默认先卸载再安装。
@@ -86,6 +92,7 @@ markdown-mermaid 另有 `npm run test:coverage`，参数见其 manifest；覆盖
 ## 实现与测试
 
 - 测试直接调用生产模块的 interface；只在真实外部依赖的 seam 注入 adapter，不复制待测算法，不为测试构造另一套实现。
+- 宿主模块能在隔离环境中运行时，优先使用真实 Cordis Context、Service 和注册机制验证模块协作，仅替换网络、凭据存储等不可控外部依赖。区分插件核心测试、真实宿主模块协作测试、实际 Profile 集成及 UI 验收，不用前一层证据替代后一层。
 - 行为不变的迁移或重构，回归测试先按现有实现建立行为基线；发现疑似缺陷时另行说明，不把期望行为当成现状写进测试，也不在迁移中改变它。
 - 优先验证可观察行为：成功、合理失败、真实边界、取消、过期结果、替换与卸载。资源应有明确所有权，清理须可重复且不重复释放。
 - 区分逻辑取消、底层计算实际终止和资源可安全复用三个时机。消费者取消后，不可中断的操作仍须遵守并发约束；验证旧任务、旧环境和已卸载实例的晚到结果不会覆盖当前状态或泄漏资源。

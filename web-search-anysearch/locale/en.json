@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "AnySearch web search",
+    "description": "Registers optional AnySearch search and extraction providers without changing your defaults."
+  }
+}

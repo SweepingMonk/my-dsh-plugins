@@ -1,0 +1,6 @@
+# Register the providers only. Provider selection belongs to the host.
+- insert:
+    - id: web-provider-anysearch
+      name: dsh-plugin-web-search-anysearch
+      config:
+        apiKeyEnv: ANYSEARCH_API_KEY

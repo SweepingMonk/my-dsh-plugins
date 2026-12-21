@@ -1,0 +1,35 @@
+{
+  "name": "dsh-plugin-web-search-anysearch",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Optional AnySearch search and extraction providers for DeepSeek Harness.",
+  "type": "module",
+  "main": "dist/index.js",
+  "exports": {
+    ".": "./dist/index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["dist", "src", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-timeout=5000 test/*.test.ts"
+  },
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
+  "engines": { "dsh": "^0.3.0-rc.4" },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-credentials": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-web": "^0.3.0-rc.4",
+    "@deepseek-ai/schemastery": "~3.20.1"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/dsh-credentials": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-launch-environment": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-web": "0.3.0-rc.4",
+    "@deepseek-ai/schemastery": "~3.20.1",
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
+  }
+}
