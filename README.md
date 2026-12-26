@@ -9,6 +9,7 @@
 - [Exa](<web-search-exa/README.md>)：提供网页搜索与正文提取后端。
 - [AnySearch web search](<web-search-anysearch/README.md>)：注册可独立选择的搜索与正文提取后端，不覆盖宿主默认配置。
 - [OpenCode console reasoning](<opencode-console-reasoning/README.md>)：为 opencode-console 写入 home patch 的模型路由补回推理深度档位。
+- [Codebase MR review](<codebase-mr-review/README.md>)：把 code.byted.org 的合并请求接入官方「代码评审」页的 Host-only ForgeProvider。
 
 ## 开发与验证
 

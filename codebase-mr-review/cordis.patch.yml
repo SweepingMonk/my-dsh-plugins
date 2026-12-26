@@ -1,0 +1,4 @@
+# Registers code.byted.org as a change request host for the official Forge panel.
+- insert:
+    - id: codebase-mr-review
+      name: '@local/codebase-mr-review'

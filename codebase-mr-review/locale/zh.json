@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Codebase MR 评审",
+    "description": "把 code.byted.org 的合并请求接入「代码评审」页。需先启用「变更请求与工作树」套件，并在宿主登录 bytedcli。它读取指派给我的合并请求、diff、评审讨论、动态、检查结果和已读标记，并把回复、评论、评审、状态修改和合并写回 code.byted.org。需要宿主安装 bytedcli；写操作会真实改动合并请求。"
+  }
+}

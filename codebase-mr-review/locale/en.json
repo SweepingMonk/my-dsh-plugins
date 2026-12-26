@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Codebase MR review",
+    "description": "Adds code.byted.org merge requests to the Code review page. Enable Change requests & worktrees first, then sign in with bytedcli on the host. It reads assigned merge requests, diffs, review threads, activity, checks and viewed marks, and writes replies, comments, reviews, state changes and merges back to code.byted.org. Requires bytedcli on the host; write actions change the real merge request."
+  }
+}
