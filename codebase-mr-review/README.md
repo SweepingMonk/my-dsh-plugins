@@ -4,7 +4,7 @@
 
 ## 依赖
 
-1. DSH `0.3.0-rc.4`（`engines.dsh: ^0.3.0-rc.4`）。
+1. DSH `0.4.0-rc.1`（`engines.dsh: ^0.4.0-rc.1`）。
 2. 在「Plugins」启用官方套件 **「变更请求与工作树」**（`@deepseek-ai/dsh-experimental-forge-bundle`）。本插件注册的 provider 需要它提供的 `forge` 服务。
 3. 宿主安装 `bytedcli` 并完成登录。命令参数、有实际实现支撑的 review 参数和输出契约按 `bytedcli 0.225.0` 核对。
 
@@ -19,7 +19,7 @@
 
 - 待评审列表 (`review-requested`) 只列 open、非 Draft 的 MR；我发起的列表 (`authored`) 使用 `search mr --author @me`，保留 Draft。计数与列表都完整读取分页；游标不前进时报错。
 - 点开 MR 可看概要、变更和对话。完整 patch 来自 `mr diff`，提交列表来自 `commit list --base <BaseCommitId> --target <SourceCommitId>`，任意 parent-head 比较通过只读 `ListDiffFileContents` 生成。
-- `fetchBriefs` 只读取状态所需信息，不下载 reviewer 列表或行数。`fetchChecks` 与轮询用的有限 `mr status` 分开，固定仓库、内部 MR ID、head，通过 `ListCheckRuns` 完整翻页并在末尾校验 head。
+- `fetchBriefs` 只读取状态所需信息，不下载 reviewer 列表或行数；mergeability 读取后再次校验 MR 版本。`fetchChecks` 与轮询用的有限 `mr status` 分开，固定仓库、内部 MR ID、head，通过 `ListCheckRuns` 完整翻页并在末尾校验 head。
 - 行内讨论支持回复、解决/重新打开、编辑/删除、已阅文件和 pending draft。独立 review／整组 pending review 可以评论、批准或请求修改；带新行内评论的完整 review 也受支持，安全约束见下文。
 - 支持 user/bot reviewer 请求、`Re-run/Rerun/retry` 检查操作和 rebase 更新分支。Reviewer 候选以建议优先，精确 profile 用于补资料或补充候选；team 请求会被明确拒绝。
 - 可读取自动合并状态；仅在宿主确认 `CurrentUser.CanUpdate` 时提供关闭操作。rebase 只在 source 落后、同仓且仓储确认可写时开放。
@@ -51,7 +51,7 @@
 | `updateBranch` | **仅支持 `rebase`**，使用 source／target branch 与 head 预检。没有等价 merge 更新命令。 |
 | `setAutoMerge` | **仅支持关闭**。`AutoMerge` 开启更新没有 expected-head，不通过预读伪装原子条件。 |
 | `involved` viewer | 不提供。`--attention @me` 是待处理集合，不等于 Forge 的其他参与、再排除作者/待评审。 |
-| `mergeBase` | 不提供通用计算。专用命令不返回独立三点 merge-base；不能把输入 base 或 Version 的 target tip 冒充为任意两个 SHA 的 merge base。旧侧按需读取因此可能走官方 `unsupported` 降级。 |
+| `mergeBase` | 支持。通过 `GetMergeBase` 计算任意两个 revision 的共同祖先；空结果或不可读响应明确失败，不把输入 base 或 Version 的 target tip 冒充为 merge base。 |
 
 ## 会写入 code.byted.org 的操作
 

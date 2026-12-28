@@ -68,8 +68,9 @@ export function checkRunRerunKey(item) {
     return identity === undefined ? null : JSON.stringify([identity.checkRunId, identity.operationId]);
 }
 /** Read all checks of one MR at one head. The raw endpoint, unlike `mr status`, has no tolerant page cap. */
-export async function readCompleteChecks(cli, ref, expectedHeadSha, signal) {
-    const first = await findHead(cli, ref, signal);
+export async function readCompleteChecks(cli, ref, expectedHeadSha, signal, identity) {
+    const first = identity === undefined ? await findHead(cli, ref, signal) : await identity;
+    signal.throwIfAborted();
     if (!first.ok)
         return first;
     const head = first.value;

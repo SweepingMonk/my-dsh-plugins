@@ -145,6 +145,11 @@ export function latestVersion(mr) {
     return best;
 }
 function headShaOf(mr) {
+    if (isRecord(mr) && isRecord(mr.SourceBranch) && isRecord(mr.SourceBranch.Commit)) {
+        const branchHead = text(mr.SourceBranch.Commit.Id);
+        if (branchHead !== undefined)
+            return branchHead;
+    }
     return text(latestVersion(mr)?.SourceCommitId);
 }
 function authorOf(value) {

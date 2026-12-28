@@ -15,6 +15,8 @@ export interface ReviewVersion {
 export interface ReviewIO {
   version(ref: ChangeRequestRef, signal: AbortSignal): Promise<CliResult<ReviewVersion>>
   comments(ref: ChangeRequestRef, headSha: string, signal: AbortSignal): Promise<CliResult<JsonRecord>>
+  thread?(ref: ChangeRequestRef, id: string, signal: AbortSignal): Promise<CliResult<unknown>>
+  comment?(ref: ChangeRequestRef, id: string, signal: AbortSignal): Promise<CliResult<unknown>>
   json(args: readonly string[], signal: AbortSignal): Promise<CliResult<unknown>>
 }
 
@@ -136,9 +138,9 @@ export async function writeReview(
       '--commit-id', write.headSha, '--position-json', position,
     ], signal))
   }
-  const listed = await commentsAt(io, ref, write.headSha, signal)
-  if ('ok' in listed) return listed
   if (write.kind === 'submit-pending' || write.kind === 'discard-pending') {
+    const listed = await commentsAt(io, ref, write.headSha, signal)
+    if ('ok' in listed) return listed
     if (write.review !== pendingReviewId(ref) || listed.drafts.length === 0) return failure('This is no longer the signed-in user\'s pending review')
     if (listed.truncated) return failure('The pending review is only partially read; refresh it before changing it')
     if (write.kind === 'submit-pending') return done(await publish(io, ref, version, write.headSha, write.event, write.body, true, signal))
@@ -151,21 +153,50 @@ export async function writeReview(
     }
     return { ok: true }
   }
+  if (write.kind === 'reply' || write.kind === 'resolve') {
+    if (io.thread !== undefined) {
+      const owned = await io.thread(ref, write.thread, signal)
+      if (!owned.ok) return cliFailure(owned.failure)
+      const result = isRecord(owned.value) && isRecord(owned.value.Result) ? owned.value.Result : undefined
+      const thread = isRecord(result?.Thread) ? result.Thread : undefined
+      if (thread?.CommentableType !== 'merge_request' || thread.CommentableId !== version.mrId) {
+        return failure('The review thread is not on this merge request')
+      }
+      const current = await versionAt(io, ref, write.headSha, signal)
+      if ('ok' in current) return current
+    } else {
+      const listed = await commentsAt(io, ref, write.headSha, signal)
+      if ('ok' in listed) return listed
+      if (!listed.threads.some(thread => thread.Id === write.thread)) return failure('The review thread is not on this merge request')
+    }
+  }
   if (write.kind === 'reply') {
-    if (!listed.threads.some(thread => thread.Id === write.thread)) return failure('The review thread is not on this merge request')
     return done(await io.json([
       'codebase', 'mr', 'comment', write.pending ? 'draft' : 'reply', url, '--thread-id', write.thread,
       '--body', write.body, ...write.pending ? ['--commit-id', write.headSha] : [],
     ], signal))
   }
   if (write.kind === 'resolve') {
-    if (!listed.threads.some(thread => thread.Id === write.thread)) return failure('The review thread is not on this merge request')
     return done(await io.json(['codebase', 'mr', 'comment', write.resolved ? 'resolve' : 'unresolve', '-R', repo, '--id', write.thread], signal))
   }
-  const owned = listed.threads.some(thread =>
-    [...(Array.isArray(thread.Comments) ? thread.Comments : []), ...(Array.isArray(thread.DraftComments) ? thread.DraftComments : [])]
-      .some(comment => isRecord(comment) && comment.Id === write.comment))
-  if (!owned) return failure('The review comment is not on this merge request')
+  if (io.comment !== undefined) {
+    const owned = await io.comment(ref, write.comment, signal)
+    if (!owned.ok) return cliFailure(owned.failure)
+    const result = isRecord(owned.value) && isRecord(owned.value.Result) ? owned.value.Result : undefined
+    const comment = isRecord(result?.Comment) ? result.Comment : isRecord(result?.DraftComment) ? result.DraftComment : undefined
+    if (comment?.CommentableType !== 'merge_request' || comment.CommentableId !== version.mrId) {
+      return failure('The review comment is not on this merge request')
+    }
+    const current = await versionAt(io, ref, write.headSha, signal)
+    if ('ok' in current) return current
+  } else {
+    const listed = await commentsAt(io, ref, write.headSha, signal)
+    if ('ok' in listed) return listed
+    const owned = listed.threads.some(thread =>
+      [...(Array.isArray(thread.Comments) ? thread.Comments : []), ...(Array.isArray(thread.DraftComments) ? thread.DraftComments : [])]
+        .some(comment => isRecord(comment) && comment.Id === write.comment))
+    if (!owned) return failure('The review comment is not on this merge request')
+  }
   if (write.kind === 'edit-comment') {
     return done(await io.json(['codebase', 'mr', 'comment', 'update', '-R', repo, '--id', write.comment, '--body', write.body], signal))
   }

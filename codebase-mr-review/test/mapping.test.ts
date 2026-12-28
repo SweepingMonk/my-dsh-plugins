@@ -94,6 +94,19 @@ test('search item maps to a reviewer summary', () => {
   assert.equal(summary?.draft, false)
 })
 
+test('search summaries use branch head before versions and reject an unknown head', () => {
+  const item = {
+    Number: 42, URL, Title: 'fix: retry', Status: 'open', Draft: false,
+    CreatedBy: { Username: 'alice' }, CreatedAt: '2026-12-01T00:00:00Z', UpdatedAt: '2026-12-02T00:00:00Z',
+  }
+  assert.equal(summaryFromSearchItem({
+    ...item, SourceBranch: { Commit: { Id: 'branch-head' } }, Versions: [{ Number: 1, SourceCommitId: 'version-head' }],
+  }, 'viewer')?.headSha, 'branch-head')
+  assert.equal(summaryFromSearchItem({ ...item, Versions: [{ Number: 1, SourceCommitId: 'version-head' }] }, 'viewer')?.headSha, 'version-head')
+  assert.equal(summaryFromSearchItem({ ...item, SourceBranch: { Commit: { Id: 'branch-head' } } }, 'viewer')?.headSha, 'branch-head')
+  assert.equal(summaryFromSearchItem(item, 'viewer'), undefined)
+})
+
 test('snapshot fills available fields and leaves unavailable capabilities false', () => {
   const snapshot = snapshotFrom({
     ref: changeRequestFromUrl(URL)!,

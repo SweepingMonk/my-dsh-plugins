@@ -12,7 +12,7 @@ export interface CompleteChecks {
   readonly unknownCount: number
 }
 
-interface MrHead {
+export interface CheckIdentity {
   readonly repositoryId: string
   readonly mrId: string
   readonly headSha: string
@@ -30,7 +30,7 @@ function failed<T>(message: string): CliResult<T> {
   return { ok: false, failure: unavailable(message) }
 }
 
-async function headOf(cli: Bytedcli, ref: ChangeRequestRef, repositoryId: string, signal: AbortSignal): Promise<CliResult<MrHead>> {
+async function headOf(cli: Bytedcli, ref: ChangeRequestRef, repositoryId: string, signal: AbortSignal): Promise<CliResult<CheckIdentity>> {
   const response = await cli.raw<unknown>([
     'GetMergeRequest', '-f', `RepoId=${repositoryId}`, '-F', `Number=${ref.number}`,
     '-F', 'Selector={"Branch":true,"Version":true}',
@@ -47,7 +47,7 @@ async function headOf(cli: Bytedcli, ref: ChangeRequestRef, repositoryId: string
   return { ok: true, value: { repositoryId, mrId, headSha } }
 }
 
-async function findHead(cli: Bytedcli, ref: ChangeRequestRef, signal: AbortSignal): Promise<CliResult<MrHead>> {
+async function findHead(cli: Bytedcli, ref: ChangeRequestRef, signal: AbortSignal): Promise<CliResult<CheckIdentity>> {
   const repository = await cli.raw<unknown>(['GetRepository', '-f', `Path=${repoPathOf(ref)}`], signal)
   if (!repository.ok) return repository
   const repositoryId = isRecord(repository.value) && isRecord(repository.value.Result)
@@ -90,8 +90,10 @@ export function checkRunRerunKey(item: JsonRecord): ForgeCheckId | null {
 /** Read all checks of one MR at one head. The raw endpoint, unlike `mr status`, has no tolerant page cap. */
 export async function readCompleteChecks(
   cli: Bytedcli, ref: ChangeRequestRef, expectedHeadSha: string | undefined, signal: AbortSignal,
+  identity?: Promise<CliResult<CheckIdentity>>,
 ): Promise<CliResult<CompleteChecks>> {
-  const first = await findHead(cli, ref, signal)
+  const first = identity === undefined ? await findHead(cli, ref, signal) : await identity
+  signal.throwIfAborted()
   if (!first.ok) return first
   const head = first.value
   if (expectedHeadSha !== undefined && head.headSha.toLowerCase() !== expectedHeadSha.toLowerCase()) {

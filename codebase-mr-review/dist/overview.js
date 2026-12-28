@@ -44,18 +44,39 @@ export async function requestReviews(cli, ref, request, signal) {
     const result = await cli.json(args, signal);
     return result.ok ? undefined : actionFailure(result.failure);
 }
-/** Suggestions first, then an exact profile when possible. The CLI offers no general fuzzy user directory search. */
+function candidateFromUser(user, suggested) {
+    if (!isRecord(user))
+        return undefined;
+    const login = text(user.Username);
+    if (login === undefined)
+        return undefined;
+    return {
+        login,
+        name: isRecord(user.DisplayName) ? text(user.DisplayName.Content) ?? null : null,
+        avatarUrl: text(user.AvatarURL) ?? null,
+        suggested,
+    };
+}
+function nonNegativeInteger(value) {
+    return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+/** Suggestions first, then repository members and an exact profile; member search is not a global user directory. */
 export async function reviewerCandidates(cli, ref, query, signal) {
-    const [suggestions, version] = await Promise.all([
-        cli.json(['codebase', 'mr', 'reviewer', 'suggest', changeRequestUrl(ref)], signal),
-        versionOf(cli, ref, signal),
-    ]);
-    if (!suggestions.ok)
-        return forgeFailure(suggestions.failure);
+    const version = await versionOf(cli, ref, signal);
     if (!version.ok)
         return forgeFailure(version.failure);
-    if (!isRecord(suggestions.value))
+    const suggestions = await cli.raw([
+        'ListSuggestedReviewers', '-f', `RepoId=${version.value.repositoryId}`, '-F', `Number=${ref.number}`,
+    ], signal);
+    if (!suggestions.ok)
+        return forgeFailure(suggestions.failure);
+    const suggestionResult = isRecord(suggestions.value) && isRecord(suggestions.value.Result) ? suggestions.value.Result : undefined;
+    if (suggestionResult === undefined)
         return { code: 'unavailable', message: 'Codebase returned no reviewer suggestions' };
+    const suggestedReviewers = suggestionResult.SuggestedReviewers;
+    if (suggestedReviewers !== undefined && suggestedReviewers !== null && !Array.isArray(suggestedReviewers)) {
+        return { code: 'unavailable', message: 'Codebase returned malformed reviewer suggestions' };
+    }
     const search = query.trim().toLowerCase();
     const author = version.value.author?.toLowerCase();
     const candidates = [];
@@ -74,27 +95,61 @@ export async function reviewerCandidates(cli, ref, query, signal) {
         seen.set(key, candidate);
         candidates.push(candidate);
     };
-    for (const raw of Array.isArray(suggestions.value.suggested_reviewers) ? suggestions.value.suggested_reviewers : []) {
+    for (const raw of Array.isArray(suggestedReviewers) ? suggestedReviewers : []) {
         if (!isRecord(raw))
             continue;
-        const login = text(raw.username);
-        if (login !== undefined)
-            add({ login, name: null, avatarUrl: null, suggested: true });
+        const candidate = candidateFromUser(raw.User, true);
+        if (candidate !== undefined)
+            add(candidate);
+    }
+    if (search !== '' && candidates.length < 20) {
+        const pageSize = 20;
+        let expectedTotal;
+        let read = 0;
+        for (let page = 1;; page += 1) {
+            const result = await cli.raw([
+                'ListRepoMembers', '-f', `RepoId=${version.value.repositoryId}`, '-f', `Query=${query.trim()}`,
+                '-f', 'IdentityType=user', '-F', 'Selector={"User":true}',
+                '-F', `PageNumber=${page}`, '-F', `PageSize=${pageSize}`,
+            ], signal);
+            if (!result.ok)
+                return forgeFailure(result.failure);
+            const response = isRecord(result.value) && isRecord(result.value.Result) ? result.value.Result : undefined;
+            const total = nonNegativeInteger(response?.TotalCount);
+            if (response === undefined || total === undefined
+                || response.PageNumber !== page || response.PageSize !== pageSize
+                || (expectedTotal !== undefined && expectedTotal !== total)) {
+                return { code: 'unavailable', message: 'Codebase returned an inconsistent repository member page' };
+            }
+            expectedTotal = total;
+            const members = response.Members === undefined || response.Members === null ? [] : response.Members;
+            if (!Array.isArray(members) || members.length > pageSize || read + members.length > total) {
+                return { code: 'unavailable', message: 'Codebase returned an invalid repository member page' };
+            }
+            for (const raw of members) {
+                if (!isRecord(raw) || !isRecord(raw.Identity))
+                    return { code: 'unavailable', message: 'Codebase returned a malformed repository member' };
+                const candidate = candidateFromUser(raw.Identity.User, false);
+                if (candidate === undefined)
+                    return { code: 'unavailable', message: 'Codebase returned a repository member without user details' };
+                add(candidate);
+            }
+            read += members.length;
+            if (members.length < pageSize && read < total) {
+                return { code: 'unavailable', message: 'Codebase returned a truncated repository member page' };
+            }
+            if (candidates.length >= 20 || read === total)
+                break;
+        }
     }
     if (search !== '' && candidates.length < 20) {
         const exact = await cli.json(['codebase', 'user', 'get', query.trim()], signal);
         if (!exact.ok && exact.failure.code !== 'not-found')
             return forgeFailure(exact.failure);
         if (exact.ok && isRecord(exact.value) && isRecord(exact.value.User)) {
-            const user = exact.value.User;
-            const login = text(user.Username);
-            if (login !== undefined)
-                add({
-                    login,
-                    name: isRecord(user.DisplayName) ? text(user.DisplayName.Content) ?? null : null,
-                    avatarUrl: text(user.AvatarURL) ?? null,
-                    suggested: false,
-                });
+            const candidate = candidateFromUser(exact.value.User, false);
+            if (candidate !== undefined)
+                add(candidate);
         }
     }
     return candidates.slice(0, 20);

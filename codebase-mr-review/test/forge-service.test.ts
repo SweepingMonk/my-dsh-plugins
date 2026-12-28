@@ -18,7 +18,7 @@ test('the real Forge registry accepts the Codebase provider and exposes its view
     const provider = createCodebaseProvider({ cli: missing, maxViewerItems: 100 })
     ctx.forge.register(provider)
 
-    const sources = ctx.forge.viewerSources()
+    const sources = ctx.forge.viewer.sources()
     assert.equal(sources.length, 1)
     assert.equal(sources[0]?.forge, 'codebase')
     assert.deepEqual(sources[0]?.hosts, ['code.byted.org'])
@@ -60,7 +60,7 @@ test('disposing a provider registration aborts its outstanding read and withdraw
     await dispose()
     await Promise.allSettled([pending])
     assert.equal(aborted, true)
-    assert.deepEqual(ctx.forge.viewerSources(), [])
+    assert.deepEqual(ctx.forge.viewer.sources(), [])
   } finally {
     await fiber.dispose()
   }

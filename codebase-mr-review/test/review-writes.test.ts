@@ -178,3 +178,29 @@ test('existing pending comments prevent starting an isolated completed review', 
   assert.match(!result.ok ? result.message : '', /existing pending review/)
   assert.equal(calls.some(args => args.includes('draft')), false)
 })
+
+test('reply reads only its target thread and revalidates the head before writing', async () => {
+  const { io, calls } = fixture(() => ok({ success: true }))
+  let versions = 0
+  const version = io.version
+  io.version = async (...args) => { versions += 1; return await version(...args) }
+  io.thread = async () => ok({ Result: { Thread: { CommentableType: 'merge_request', CommentableId: 'mr-42' } } })
+  const result = await writeReview(io, ref, {
+    kind: 'reply', headSha: 'head-1', thread: 't1' as never, body: 'fixed', pending: false,
+  }, new AbortController().signal)
+  assert.deepEqual(result, { ok: true })
+  assert.equal(versions, 2)
+  assert.equal(calls.some(args => args[3] === 'list'), false)
+  assert.equal(calls.some(args => args.includes('reply')), true)
+})
+
+test('direct comment ownership is checked before any mutation', async () => {
+  const { io, calls } = fixture(() => ok({ success: true }))
+  io.comment = async () => ok({ Result: { Comment: { CommentableType: 'merge_request', CommentableId: 'other-mr' } } })
+  const result = await writeReview(io, ref, {
+    kind: 'edit-comment', headSha: 'head-1', comment: 'c1' as never, body: 'updated',
+  }, new AbortController().signal)
+  assert.equal(result.ok, false)
+  assert.equal(calls.some(args => args[3] === 'update'), false)
+  assert.equal(calls.some(args => args[3] === 'list'), false)
+})

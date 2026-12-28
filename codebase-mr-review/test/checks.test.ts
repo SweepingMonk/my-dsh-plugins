@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { checkRunRerunKey, readCompleteChecks, rerunChecks } from '../src/checks.ts'
+import { checkRunRerunKey, readCompleteChecks, rerunChecks, type CheckIdentity } from '../src/checks.ts'
 import type { Bytedcli } from '../src/bytedcli.ts'
 import type { CliResult } from '../src/bytedcli.ts'
 import type { ChangeRequestRef } from '@deepseek-ai/dsh-experimental-forge/types'
@@ -9,6 +9,8 @@ const ref: ChangeRequestRef = {
   repository: { forge: 'codebase', host: 'code.byted.org', owner: 'team', name: 'app' }, number: 42,
 }
 const HEAD = '0123456789012345678901234567890123456789'
+
+const IDENTITY: CheckIdentity = { repositoryId: 'repo-1', mrId: 'mr-1', headSha: HEAD }
 
 function ok<T>(value: unknown): CliResult<T> { return { ok: true, value: value as T } }
 function fail<T>(message: string): CliResult<T> { return { ok: false, failure: { code: 'unavailable', message, unknown: false } } }
@@ -65,8 +67,71 @@ test('complete checks read every page and revalidate the MR head', async () => {
   assert.equal(result.ok && result.value.items.length, 101)
   assert.equal(result.ok && result.value.unknownCount, 1)
   assert.equal(calls.filter(args => args[0] === 'ListCheckRuns').length, 2)
+  assert.deepEqual(calls.map(args => args[0]), [
+    'GetRepository', 'GetMergeRequest', 'ListCheckRuns', 'ListCheckRuns', 'GetMergeRequest',
+  ])
   const list = calls.find(args => args[0] === 'ListCheckRuns')!
   assert.ok(list.includes('MergeRequestId=mr-1') && list.includes(`CommitId=${HEAD}`))
+})
+
+test('a preloaded identity skips repository and initial MR reads but still revalidates the head', async () => {
+  const { cli, calls } = harness(() => page(1, 1, [check('one')]))
+  const result = await readCompleteChecks(
+    cli, ref, HEAD, new AbortController().signal, Promise.resolve(ok<CheckIdentity>(IDENTITY)),
+  )
+  assert.equal(result.ok, true)
+  assert.deepEqual(calls.map(args => args[0]), ['ListCheckRuns', 'GetMergeRequest'])
+})
+
+test('a failed preloaded identity is returned without starting API reads', async () => {
+  const identity = fail<CheckIdentity>('preloaded identity failed')
+  const { cli, calls } = harness(() => page(1, 0, []))
+  const result = await readCompleteChecks(
+    cli, ref, HEAD, new AbortController().signal, Promise.resolve(identity),
+  )
+  assert.deepEqual(result, identity)
+  assert.deepEqual(calls, [])
+})
+
+test('a preloaded identity preserves the expected-head guard without starting API reads', async () => {
+  const { cli, calls } = harness(() => page(1, 0, []))
+  const result = await readCompleteChecks(
+    cli, ref, 'another-head', new AbortController().signal, Promise.resolve(ok<CheckIdentity>(IDENTITY)),
+  )
+  assert.equal(result.ok, false)
+  assert.match(!result.ok ? result.failure.message : '', /another-head/)
+  assert.deepEqual(calls, [])
+})
+
+test('a preloaded identity preserves pagination truncation and duplicate guards', async () => {
+  for (const fixture of [
+    harness(() => page(1, 2, [check('one')])),
+    harness(() => page(1, 2, [check('one'), check('one')])),
+  ]) {
+    const result = await readCompleteChecks(
+      fixture.cli, ref, HEAD, new AbortController().signal, Promise.resolve(ok<CheckIdentity>(IDENTITY)),
+    )
+    assert.equal(result.ok, false)
+  }
+})
+
+test('a moved head is still rejected after reading with a preloaded identity', async () => {
+  const { cli, calls } = harness(() => page(1, 1, [check('one')]), { head: 'another-head' })
+  const result = await readCompleteChecks(
+    cli, ref, HEAD, new AbortController().signal, Promise.resolve(ok<CheckIdentity>(IDENTITY)),
+  )
+  assert.equal(result.ok, false)
+  assert.deepEqual(calls.map(args => args[0]), ['ListCheckRuns', 'GetMergeRequest'])
+})
+
+test('caller cancellation is preserved with a preloaded identity', async () => {
+  const { cli, calls } = harness(() => page(1, 0, []))
+  const controller = new AbortController()
+  controller.abort(new Error('cancel checks'))
+  await assert.rejects(readCompleteChecks(
+    cli, ref, HEAD, controller.signal, Promise.resolve(ok<CheckIdentity>(IDENTITY)),
+  ), /cancel checks/)
+  assert.deepEqual(calls, [])
 })
 
 test('complete checks reject truncation, duplication and a moved head', async () => {
