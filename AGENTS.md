@@ -60,7 +60,7 @@
 ## 环境事实
 
 - 根目录没有 `package.json`、统一 test/CI 或工作区配置；不要在根目录跑 `npm test`。除根目录 `node build.mjs` 全量构建外，命令都在各插件目录内。
-- 各插件互相独立：`markdown-mermaid` 和 `markdown-svg` 是 Client 插件，源码在各自的 `src/`；`web-search-exa` 是 Node 插件，源码在 `src/index.ts`；`opencode-console-reasoning` 是 Host 插件，`index.js` 与 `src/` 即源码。
+- 各插件互相独立：`markdown-mermaid` 和 `markdown-svg` 是 Client 插件，源码在各自的 `src/`；`web-search-exa` 是 Node 插件，源码在 `src/index.ts`；`opencode-console-reasoning` 是 Host 插件，源码在 `src/index.ts` 与 `src/` 的其他模块。
 - `web-search-anysearch` 是独立 Host 插件，源码在 `src/index.ts` 和 `src/client.ts`，直接调用 AnySearch REST API，不依赖官方插件包。
 - 依赖默认已就绪，不自行触发安装；`docs/` 只放开发规范、方法论与报告模板，不存放代码。
 
@@ -70,17 +70,17 @@
 
 | 插件 | 工作目录 | 构建 | 测试 |
 | --- | --- | --- | --- |
-| Chat Mermaid | `markdown-mermaid/` | `node build.mjs` 生成 `client.js` | `npm run typecheck`；`node --check client.js`；`node --test --test-timeout=5000 test/*.test.ts` |
-| Chat SVG | `markdown-svg/` | `node build.mjs` 生成 `client.js` | `node --check client.js`；`node --test --test-timeout=5000 test/*.test.mjs` |
+| Chat Mermaid | `markdown-mermaid/` | `node build.mjs` 生成 `dist/index.js` 和 `dist/client.js` | `npm run typecheck`；`node --check dist/index.js`；`node --check dist/client.js`；`node --test --test-timeout=5000 test/*.test.ts` |
+| Chat SVG | `markdown-svg/` | `node build.mjs` 生成 `dist/index.js` 和 `dist/client.js` | `npm run typecheck`；`node --check dist/index.js`；`node --check dist/client.js`；`node --test --test-timeout=5000 test/*.test.ts` |
 | Exa web search | `web-search-exa/` | `pnpm run build` 生成 `dist/index.js` | `pnpm run typecheck`；`node --check dist/index.js`；`pnpm test` |
 | AnySearch web search | `web-search-anysearch/` | `pnpm run build` 生成 `dist/index.js` 和 `dist/client.js` | `pnpm run typecheck`；`node --check dist/index.js`；`node --check dist/client.js`；`pnpm test` |
-| OpenCode console reasoning | `opencode-console-reasoning/` | 无构建步骤 | `node --check index.js`；`node --test --test-timeout=5000 test/*.test.mjs` |
+| OpenCode console reasoning | `opencode-console-reasoning/` | `pnpm run build` 生成 `dist/index.js` 与内部模块 | `pnpm run typecheck`；`node --check dist/index.js`；`pnpm test` |
 
 markdown-mermaid 另有 `npm run test:coverage`，参数见其 manifest；覆盖率只覆盖 `src/` 的核心模块。
 
 ## 易踩的坑
 
-- `markdown-mermaid/client.js` 和 `markdown-svg/client.js` 是随源码入库的 esbuild 产物；Exa、AnySearch 和 Codebase 的 `dist/` 是不纳入 Git 的 tsc 产物。改 `src/` 后必须重新构建，不要手改产物。产物 smoke test 依赖已生成的文件，源码变化或本地安装前先构建再测试。
+- 所有插件的手写源码统一位于 `src/`，Node 测试统一位于 `test/*.test.ts`，真实浏览器测试使用 `test/*.browser.ts`。所有构建产物统一写入不纳入 Git 的 `dist/`；改 `src/` 后必须重新构建，不要手改产物。全新 checkout 添加或验收插件前必须先构建，产物 smoke test 也不能只测旧产物。
 - `web-search-exa` 只注册 `exa-search` 和 `exa-fetch`，不覆盖宿主 `web` 行。若已显式指定 Exa，禁用或卸载前先切回其他可用后端，否则会报 `WEB_PROVIDER_CONFIGURED_MISSING`。
 - `web-search-anysearch` 只注册 `anysearch-search` 和 `anysearch-fetch`，不覆盖宿主 `web` 行。若已手动选用，禁用或卸载前先将对应字段切回其他可用后端。
 - Chat Mermaid 和 Chat SVG 仅作用于 Chat 流，不涉及右侧文档预览。

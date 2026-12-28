@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { effortsFromCatalogModel, fallbackEfforts, THINKING_LEVELS } from '../src/efforts.js'
+import { effortsFromCatalogModel, fallbackEfforts, THINKING_LEVELS } from '../src/efforts.ts'
 
 test('covering every level is legal and ordered', () => {
   assert.deepEqual(THINKING_LEVELS, ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])

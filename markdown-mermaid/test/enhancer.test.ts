@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-const bundle = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
+const bundle = readFileSync(new URL('../dist/client.js', import.meta.url), 'utf8');
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
 test('built client registers the expected lazy module and contains the chat contract', () => {

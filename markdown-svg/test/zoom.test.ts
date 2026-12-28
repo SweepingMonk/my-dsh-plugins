@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { clampZoom, fitZoom, wheelZoom, zoomPercent } from '../src/zoom.js';
+import { clampZoom, fitZoom, wheelZoom, zoomPercent } from '../src/zoom.ts';
 
 test('manual zoom preserves in-range values and clamps to 10%-800%', () => {
   for (const [value, expected] of [[0.05, 0.1], [0.1, 0.1], [1, 1], [8, 8], [10, 8]]) {

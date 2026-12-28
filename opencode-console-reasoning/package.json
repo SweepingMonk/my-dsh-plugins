@@ -4,14 +4,14 @@
   "private": true,
   "description": "Restore model reasoning-effort levels for the routes opencode-console writes into the DeepSeek Harness home patch.",
   "type": "module",
-  "main": "index.js",
+  "main": "dist/index.js",
   "exports": {
-    ".": "./index.js",
+    ".": "./dist/index.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
-    "index.js",
+    "dist",
     "src",
     "cordis.patch.yml",
     "locale/*.json",
@@ -24,6 +24,12 @@
     }
   },
   "scripts": {
-    "test": "node --test --test-timeout=5000 test/*.test.mjs"
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-timeout=5000 test/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
   }
 }

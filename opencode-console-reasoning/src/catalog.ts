@@ -15,28 +15,59 @@
 
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { isFile, readAsarText } from './asar.js'
+import { isFile, readAsarText } from './asar.ts'
 
 /** Package-relative path of the model data inside the installation. */
 const PACKAGE_DATA_PATH = 'node_modules/@earendil-works/pi-ai/dist/providers/data'
+
+export interface CatalogModel {
+  reasoning?: unknown
+  thinkingLevelMap?: Record<string, unknown> | null
+  compat?: Record<string, unknown> | null
+  api?: unknown
+}
+
+export type CatalogModels = Map<string, CatalogModel>
+export type CatalogLookup = (route: string, id: string) => CatalogModel | undefined
+
+export interface CatalogRoot {
+  kind: 'asar' | 'dir'
+  path: string
+}
+
+export interface CatalogReaderOptions {
+  asarPath?: string
+  home?: string
+  roots?: CatalogRoot[]
+  log?: (message: string) => void
+  readText?: (root: CatalogRoot, relativePath: string) => string
+}
+
+export interface CatalogReader {
+  roots: CatalogRoot[]
+  read(provider: string): CatalogModels | undefined
+  lookup(): CatalogLookup
+  available(): boolean
+}
 
 /**
  * Candidate locations of the shipped catalog, most specific first.
  * @param options Explicit overrides from plugin configuration or the environment.
  * @returns Roots to try, each tagged with how its files are read.
  */
-export function catalogRoots(options = {}) {
-  const roots = []
-  const pushAsar = path => {
+export function catalogRoots(options: CatalogReaderOptions = {}): CatalogRoot[] {
+  const roots: CatalogRoot[] = []
+  const pushAsar = (path: string | undefined): void => {
     if (typeof path === 'string' && path.length > 0) roots.push({ kind: 'asar', path: resolve(path) })
   }
-  const pushDir = path => {
+  const pushDir = (path: string | undefined): void => {
     if (typeof path === 'string' && path.length > 0) roots.push({ kind: 'dir', path: resolve(path) })
   }
   pushAsar(options.asarPath)
   pushAsar(process.env.DSH_ASAR)
   // Electron exposes Resources/ here; a plain Node boot of the same profile does not.
-  pushAsar(process.resourcesPath === undefined ? undefined : join(process.resourcesPath, 'app.asar'))
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+  pushAsar(resourcesPath === undefined ? undefined : join(resourcesPath, 'app.asar'))
   // macOS .app layout: Contents/MacOS/<binary> → Contents/Resources/app.asar.
   if (typeof process.execPath === 'string' && process.execPath.length > 0) {
     const contents = dirname(dirname(process.execPath))
@@ -46,7 +77,8 @@ export function catalogRoots(options = {}) {
   }
   pushAsar('/Applications/DeepSeek Harness.app/Contents/Resources/app.asar')
   // Source checkout: walk up from the working directory and the Harness home.
-  const starts = [process.cwd(), options.home, process.env.DSH_HOME].filter(path => typeof path === 'string' && path.length > 0)
+  const starts = [process.cwd(), options.home, process.env.DSH_HOME]
+    .filter((path): path is string => typeof path === 'string' && path.length > 0)
   for (const start of starts) {
     let current = resolve(start)
     for (let depth = 0; depth < 8; depth++) {
@@ -70,7 +102,7 @@ export function catalogRoots(options = {}) {
  * @param id Configured model id.
  * @returns The id spelled the way the catalog might spell it.
  */
-export function catalogIdCandidates(route, id) {
+export function catalogIdCandidates(route: string, id: string): string[] {
   const candidates = [id]
   const prefix = `${route}/`
   if (id.startsWith(prefix)) candidates.push(id.slice(prefix.length))
@@ -88,19 +120,20 @@ export function catalogIdCandidates(route, id) {
  * @param document Parsed provider data JSON.
  * @returns Models by id.
  */
-export function parseProviderData(document) {
-  const models = new Map()
+export function parseProviderData(document: unknown): CatalogModels {
+  const models: CatalogModels = new Map()
   if (document === null || typeof document !== 'object') return models
-  for (const entries of Object.values(document)) {
+  for (const entries of Object.values(document as Record<string, unknown>)) {
     if (entries === null || typeof entries !== 'object') continue
-    for (const entry of Object.values(entries)) {
-      if (entry === null || typeof entry !== 'object') continue
+    for (const value of Object.values(entries)) {
+      if (value === null || typeof value !== 'object') continue
+      const entry = value as Record<string, unknown>
       const id = typeof entry.id === 'string' ? entry.id : undefined
       if (id === undefined || models.has(id)) continue
       models.set(id, {
         reasoning: entry.reasoning,
-        thinkingLevelMap: entry.thinkingLevelMap,
-        compat: entry.compat,
+        thinkingLevelMap: entry.thinkingLevelMap as CatalogModel['thinkingLevelMap'],
+        compat: entry.compat as CatalogModel['compat'],
         api: entry.api,
       })
     }
@@ -117,7 +150,7 @@ export function parseProviderData(document) {
  * @param options Roots to search, an override reader, and a diagnostic sink.
  * @returns A reader that resolves one provider's models, or `undefined`.
  */
-export function createCatalogReader(options = {}) {
+export function createCatalogReader(options: CatalogReaderOptions = {}): CatalogReader {
   const roots = options.roots ?? catalogRoots(options)
   const log = options.log ?? (() => {})
   const readText = options.readText ?? ((root, relativePath) => {
@@ -131,10 +164,10 @@ export function createCatalogReader(options = {}) {
     }
     return readFileSync(join(root.path, relativePath), 'utf8')
   })
-  const cache = new Map()
+  const cache = new Map<string, CatalogModels | undefined>()
   let reportedMissing = false
 
-  const providerFile = provider => `${PACKAGE_DATA_PATH}/${provider}.json`
+  const providerFile = (provider: string): string => `${PACKAGE_DATA_PATH}/${provider}.json`
 
   return {
     /** Roots this reader searches, for diagnostics. */

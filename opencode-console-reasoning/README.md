@@ -47,10 +47,18 @@ DSH 的 Models 设置页也救不了：它的保存写到 profile patch，而 ho
 
 ## 验证
 
+`dist/` 是 tsc 构建产物，不纳入 Git；修改 `src/` 后须先重新构建，再安装或验收插件。包入口为 `dist/index.js`。
+
+在本目录执行以下命令（仅在获准且缺依赖时运行安装命令）：
+
 ```bash
 cd opencode-console-reasoning
-node --check index.js
-node --test --test-timeout=5000 test/*.test.mjs
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm run typecheck
+pnpm run build
+pnpm test
+node --check dist/index.js
+node --input-type=module -e "const m = await import('@local/opencode-console-reasoning'); if (m.name !== 'opencode-console-reasoning' || typeof m.apply !== 'function' || JSON.stringify(m.inject) !== '[\"profileContext\"]') throw new Error('invalid Host exports')"
 ```
 
 单元测试覆盖目录数据解析、等级翻译、块解析与改写、幂等、块外内容保留、无块/无行/无 providers 的静默路径，以及 asar 读取（含非归档文件与截断文件）。真实 UI 效果（模型选择器出现深度档位）需在安装后于 GUI 中确认。

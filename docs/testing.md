@@ -113,7 +113,8 @@ const render = async () => {
 ```sh
 npm run typecheck
 node build.mjs
-node --check client.js
+node --check dist/index.js
+node --check dist/client.js
 node --test --test-timeout=5000 test/*.test.ts
 ```
 
@@ -121,7 +122,7 @@ node --test --test-timeout=5000 test/*.test.ts
 
 ### Exa web search
 
-工作目录为 `web-search-exa`。源码是 TypeScript（`src/index.ts`），构建产物 `dist/index.js` 入库；先运行构建，确保交付入口由当前源码生成。`pnpm test` 直接用 Node 执行 TypeScript 测试，在工作区的 `fetch` 边界注入受控响应：
+工作目录为 `web-search-exa`。源码是 TypeScript（`src/index.ts`），构建产物 `dist/index.js` 不纳入 Git；先运行构建，确保交付入口由当前源码生成。`pnpm test` 直接用 Node 执行 TypeScript 测试，在工作区的 `fetch` 边界注入受控响应：
 
 ```sh
 pnpm run typecheck

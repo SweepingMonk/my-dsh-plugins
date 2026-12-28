@@ -3,19 +3,21 @@
   "version": "1.7.0",
   "private": true,
   "type": "module",
+  "main": "dist/index.js",
   "description": "Render Mermaid diagrams in DSH chat through the Markdown fence slot",
   "exports": {
-    ".": "./index.js",
-    "./client": "./client.js",
+    ".": "./dist/index.js",
+    "./client": "./dist/client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
-    "index.js",
-    "client.js",
+    "dist",
+    "src",
     "cordis.patch.yml",
     "locale/*.json",
-    "icon.svg"
+    "icon.svg",
+    "README.md"
   ],
   "dsh": {
     "bundle": {

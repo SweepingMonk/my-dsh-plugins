@@ -3,7 +3,13 @@ import test from 'node:test'
 import { closeSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { listAsarEntries, readAsarFile, readAsarText } from '../src/asar.js'
+import { listAsarEntries, readAsarFile, readAsarText } from '../src/asar.ts'
+
+interface TestAsarEntry {
+  files?: Record<string, TestAsarEntry>
+  offset?: string
+  size?: number
+}
 
 /**
  * Build a packed asar archive whose header follows the layout the reader
@@ -11,19 +17,19 @@ import { listAsarEntries, readAsarFile, readAsarText } from '../src/asar.js'
  * @param files Entry paths mapped to their contents.
  * @returns Absolute path of the written archive.
  */
-function buildArchive(files) {
-  const header = { files: {} }
-  const payloads = []
+function buildArchive(files: Record<string, string>): string {
+  const header: TestAsarEntry = { files: {} }
+  const payloads: Buffer[] = []
   let offset = 0
   for (const [path, content] of Object.entries(files)) {
     const bytes = Buffer.from(content)
     const segments = path.split('/')
-    let node = header
+    let node: TestAsarEntry = header
     for (const segment of segments.slice(0, -1)) {
-      node.files[segment] ??= { files: {} }
-      node = node.files[segment]
+      node.files![segment] ??= { files: {} }
+      node = node.files![segment]
     }
-    node.files[segments.at(-1)] = { offset: String(offset), size: bytes.length }
+    node.files![segments.at(-1)!] = { offset: String(offset), size: bytes.length }
     payloads.push(bytes)
     offset += bytes.length
   }

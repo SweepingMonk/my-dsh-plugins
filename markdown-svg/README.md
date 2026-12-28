@@ -27,7 +27,7 @@
 
 ## 图片模式与限制
 
-- `image.js` 对常见的 `<svg>` 根标签补缺失的 `xmlns`。先用脱离页面的 `Image` 加载编码后的 `data:` 图片并取得固有尺寸；再将它作为固定 SVG 外壳的 `<image>`，只给外壳创建 Blob URL。即使外壳作为文档打开，内图仍处于图片上下文。两次加载都成功后才交付；`preview.js` 管理每个围栏的请求和资源。内联预览与放大共用同一 URL，替换、失败或卸载时释放。
+- `image.ts` 对常见的 `<svg>` 根标签补缺失的 `xmlns`。先用脱离页面的 `Image` 加载编码后的 `data:` 图片并取得固有尺寸；再将它作为固定 SVG 外壳的 `<image>`，只给外壳创建 Blob URL。即使外壳作为文档打开，内图仍处于图片上下文。两次加载都成功后才交付；`preview.ts` 管理每个围栏的请求和资源。内联预览与放大共用同一 URL，替换、失败或卸载时释放。
 - 不把原文插入宿主 DOM，不解析内部元素或 CSS，也不净化原文。脚本、回调和外部引用的限制依赖浏览器的 SVG 图片模式，不再因为出现这些语法就拒绝整张图。滤镜、蒙版、CSS 和声明式动画等以浏览器对嵌套图片的支持为准，可能被忽略或与独立文档不同。图片加载成功不保证所有内容可见，更不表示可以安全地单独打开原始文件。宿主需允许 `data:` 与 `blob:` 图片。
 - 固有尺寸和「原始大小」以浏览器为准。不再从 `viewBox` 推算像素尺寸或提取 `<title>`。只给 `viewBox="0 0 1200 600"` 的图片在 Chrome 中可能是 300 × 150；需要特定预览大小时请显式写 `width` 和 `height`。
 - 源码上限为 100,000 个 UTF-16 代码单元（含外围空白）。加载后检查固有尺寸：每边不超过 16,384 像素，总计不超过 3,200 万像素。不再限制元素数、嵌套深度、引用展开或样式复杂度，尺寸检查也不能限制加载过程中的资源开销。
@@ -37,11 +37,13 @@
 在 `markdown-svg/` 中执行（仅在获准且缺依赖时使用 `pnpm install --frozen-lockfile --ignore-scripts`）：
 
 ```sh
+npm run typecheck
 node build.mjs
-node --check client.js
-node --test --test-timeout=5000 test/*.test.mjs
+node --check dist/index.js
+node --check dist/client.js
+node --test --test-timeout=5000 test/*.test.ts
 ```
 
-`test/browser.mjs` 独立于 Node 测试。在隔离的空白测试页中加载该模块（或由 esbuild 打包后执行），调用 `await checkImages()` 验证真实图片像素、尺寸、加载失败以及外壳作为文档时的隔离。仅在浏览器已拦截测试域名时传入 `checkImages(测试域名)`，并在请求记录中核实没有发出 `/style` 和 `/picture` 请求。
+构建会从 `src/index.ts` 和 `src/client.tsx` 分别生成 `dist/index.js` 和 `dist/client.js`。`test/image.browser.ts` 独立于 Node 测试。先用 esbuild 打包该模块，再在隔离的空白测试页中执行并调用 `await checkImages()`，验证真实图片像素、尺寸、加载失败以及外壳作为文档时的隔离。仅在浏览器已拦截测试域名时传入 `checkImages(测试域名)`，并在请求记录中核实没有发出 `/style` 和 `/picture` 请求。
 
 在 DSH 插件管理页添加本目录。让同一回复先输出上方示例，再输出长文和第二张图；检查首图在后文生成时可见，切换源码后不会被消息结束重置。另测无效源码延后报错、缩放、焦点、窄屏和亮暗主题。`MarkdownSvg.status` 的 `streaming` 来自宿主；围栏的 `imageLoaded` 表示内图与外壳都已预加载且固有尺寸有效，不证明屏幕上的视觉效果或交互正确。核心测试不代替真实宿主验收。

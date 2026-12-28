@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { catalogIdCandidates, catalogRoots, createCatalogReader, parseProviderData } from '../src/catalog.js'
+import { catalogIdCandidates, catalogRoots, createCatalogReader, parseProviderData } from '../src/catalog.ts'
 
 /** A provider data document shaped like the shipped pi-ai catalog. */
 const OPENCODE_GO = {
@@ -23,11 +23,11 @@ const OPENCODE_GO = {
  * @param documents Provider name mapped to its data document.
  * @returns Reader wired to the fake documents.
  */
-function readerOf(documents) {
+function readerOf(documents: Record<string, unknown>) {
   return createCatalogReader({
     roots: [{ kind: 'dir', path: '/virtual' }],
     readText: (_root, relativePath) => {
-      const provider = relativePath.split('/').at(-1).replace(/\.json$/, '')
+      const provider = relativePath.split('/').at(-1)!.replace(/\.json$/, '')
       const document = documents[provider]
       if (document === undefined) throw new Error(`ENOENT ${relativePath}`)
       return JSON.stringify(document)
@@ -43,15 +43,15 @@ test('the provider prefix the console adds is only stripped for lookup', () => {
 test('entries are indexed by model id, first protocol winning', () => {
   const models = parseProviderData(OPENCODE_GO)
   assert.deepEqual([...models.keys()], ['glm-5.3', 'minimax-m3'])
-  assert.equal(models.get('glm-5.3').reasoning, true)
-  assert.equal(models.get('glm-5.3').api, 'anthropic-messages')
+  assert.equal(models.get('glm-5.3')!.reasoning, true)
+  assert.equal(models.get('glm-5.3')!.api, 'anthropic-messages')
 })
 
 test('a prefixed console id resolves to the catalog entry of the same model', () => {
   const reader = readerOf({ 'opencode-go': OPENCODE_GO })
   const meta = reader.lookup()('opencode-go', 'opencode-go/glm-5.3')
-  assert.equal(meta.reasoning, true)
-  assert.equal(meta.thinkingLevelMap.max, 'max')
+  assert.equal(meta!.reasoning, true)
+  assert.equal(meta!.thinkingLevelMap!.max, 'max')
 })
 
 test('a provider the catalog does not describe resolves to nothing', () => {
@@ -74,7 +74,7 @@ test('a repeated read of one provider is served from the cache', () => {
 })
 
 test('a missing installation is reported once and yields no models', () => {
-  const warnings = []
+  const warnings: string[] = []
   const reader = createCatalogReader({
     roots: [{ kind: 'dir', path: '/virtual' }],
     readText: () => {

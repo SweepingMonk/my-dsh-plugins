@@ -12,7 +12,9 @@ const paths = {
   check: 'm4 12 5 5L20 6',
 };
 
-export function Icon({ name, size = 14 }) {
+export type IconName = keyof typeof paths;
+
+export function Icon({ name, size = 14 }: { name: IconName; size?: number }) {
   return <svg aria-hidden="true" focusable="false" width={size} height={size} viewBox="0 0 24 24"
     fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <path d={paths[name]} />

@@ -24,12 +24,25 @@ import { closeSync, openSync, readSync, statSync } from 'node:fs'
 /** Byte size of the fixed archive prefix preceding the JSON header. */
 const HEADER_PREFIX_BYTES = 16
 
+interface AsarEntry {
+  files?: Record<string, AsarEntry>
+  offset?: string
+  size?: number
+}
+
+interface AsarHeader {
+  header: AsarEntry
+  dataOffset: number
+}
+
+type PackedAsarEntry = AsarEntry & { offset: string, size: number }
+
 /**
  * Normalize an archive path: strip a leading slash and collapse duplicates.
  * @param path Entry path as written in the header, with or without a leading slash.
  * @returns Path segments split for tree traversal.
  */
-function segmentsOf(path) {
+function segmentsOf(path: string): string[] {
   return path.split('/').filter(segment => segment.length > 0)
 }
 
@@ -38,7 +51,7 @@ function segmentsOf(path) {
  * @param fd Open descriptor for the archive file.
  * @returns The parsed header and the absolute byte offset of the file data region.
  */
-function readHeader(fd) {
+function readHeader(fd: number): AsarHeader {
   const prefix = Buffer.alloc(HEADER_PREFIX_BYTES)
   readSync(fd, prefix, 0, HEADER_PREFIX_BYTES, 0)
   if (prefix.readUInt32LE(0) !== 4) {
@@ -49,7 +62,7 @@ function readHeader(fd) {
   const json = Buffer.alloc(jsonBytes)
   readSync(fd, json, 0, jsonBytes, HEADER_PREFIX_BYTES)
   return {
-    header: JSON.parse(json.toString('utf8')),
+    header: JSON.parse(json.toString('utf8')) as AsarEntry,
     dataOffset: 8 + pickleBytes,
   }
 }
@@ -60,7 +73,7 @@ function readHeader(fd) {
  * @param path Entry path.
  * @returns The entry node.
  */
-function entryOf(header, path) {
+function entryOf(header: AsarEntry, path: string): PackedAsarEntry {
   let node = header
   for (const segment of segmentsOf(path)) {
     const files = node.files
@@ -73,7 +86,7 @@ function entryOf(header, path) {
   if (typeof node.offset !== 'string' || typeof node.size !== 'number') {
     throw new Error(`asar: "${path}" has no packed content`)
   }
-  return node
+  return node as PackedAsarEntry
 }
 
 /**
@@ -82,7 +95,7 @@ function entryOf(header, path) {
  * @param entryPath Entry path inside the archive.
  * @returns The entry bytes.
  */
-export function readAsarFile(archivePath, entryPath) {
+export function readAsarFile(archivePath: string, entryPath: string): Buffer {
   const fd = openSync(archivePath, 'r')
   try {
     const { header, dataOffset } = readHeader(fd)
@@ -103,7 +116,7 @@ export function readAsarFile(archivePath, entryPath) {
  * @param entryPath Entry path inside the archive.
  * @returns The entry text.
  */
-export function readAsarText(archivePath, entryPath) {
+export function readAsarText(archivePath: string, entryPath: string): string {
   return readAsarFile(archivePath, entryPath).toString('utf8')
 }
 
@@ -112,12 +125,12 @@ export function readAsarText(archivePath, entryPath) {
  * @param archivePath Absolute archive path.
  * @returns Entry paths, directories excluded.
  */
-export function listAsarEntries(archivePath) {
+export function listAsarEntries(archivePath: string): string[] {
   const fd = openSync(archivePath, 'r')
   try {
     const { header } = readHeader(fd)
-    const paths = []
-    const walk = (node, prefix) => {
+    const paths: string[] = []
+    const walk = (node: AsarEntry, prefix: string): void => {
       for (const [name, child] of Object.entries(node.files ?? {})) {
         const path = `${prefix}/${name}`
         if (child.files !== undefined) walk(child, path)
@@ -136,7 +149,7 @@ export function listAsarEntries(archivePath) {
  * @param path Candidate path.
  * @returns Whether the file exists.
  */
-export function isFile(path) {
+export function isFile(path: string): boolean {
   try {
     return statSync(path).isFile()
   } catch {

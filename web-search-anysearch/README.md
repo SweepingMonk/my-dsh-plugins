@@ -43,4 +43,4 @@ node --check dist/index.js && node --check dist/client.js
 pnpm test
 ```
 
-`dist/` 由 TypeScript 生成并入库。测试在独立 Cordis Context 中使用真实 WebRuntime、替身凭据和模拟 HTTP，不访问真实账户或当前 profile。
+`dist/` 由 TypeScript 生成，不纳入 Git。测试在独立 Cordis Context 中使用真实 WebRuntime、替身凭据和模拟 HTTP，不访问真实账户或当前 profile。

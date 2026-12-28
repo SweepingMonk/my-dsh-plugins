@@ -1,12 +1,14 @@
 // Run only in an isolated browser on a blank test origin, not the host page.
-import { loadSvgImage } from '../src/image.js';
+import { loadSvgImage } from '../src/image.ts';
 
-export async function checkImages(blockedProbe) {
-  const result = {};
+export async function checkImages(blockedProbe?: string): Promise<Record<string, number[] | string>> {
+  const result: Record<string, number[] | string> = {};
   const signal = AbortSignal.timeout(5000);
-  const assert = (condition, message) => { if (!condition) throw new Error(message); };
+  const assert: (condition: unknown, message: string) => asserts condition = (condition, message) => {
+    if (!condition) throw new Error(message);
+  };
   const paint = '<rect width="100%" height="100%" fill="#ae2001"/>';
-  const fixtures = {
+  const fixtures: Record<string, string> = {
     namespace: `<svg width="80" height="40">${paint}</svg>`,
     viewBox: `<svg viewBox="0 0 1200 600">${paint}</svg>`,
     effects: `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40">
@@ -21,8 +23,8 @@ export async function checkImages(blockedProbe) {
   if (blockedProbe) fixtures.network = `<svg width="80" height="40">
     <style>@import url("${blockedProbe}/style");</style>
     <image href="${blockedProbe}/picture" width="10" height="10"/>${paint}</svg>`;
-  const messages = [];
-  const listen = event => { if (event.data === 'svg-callback') messages.push(event.data); };
+  const messages: string[] = [];
+  const listen = (event: MessageEvent) => { if (event.data === 'svg-callback') messages.push(event.data); };
   window.addEventListener('message', listen);
   try {
     for (const [name, code] of Object.entries(fixtures)) {
@@ -34,6 +36,7 @@ export async function checkImages(blockedProbe) {
         await img.decode();
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d');
+        assert(ctx, `${name}: no canvas context`);
         ctx.drawImage(img, 0, 0, 160, 80);
         const pixel = Array.from(ctx.getImageData(80, 40, 1, 1).data);
         // SVG filters can round RGB channels during linearRGB conversion.
@@ -44,12 +47,12 @@ export async function checkImages(blockedProbe) {
         if (name === 'isolated' || name === 'network') {
           // Exercise the *delivered wrapper* as a document, not just as an img.
           frame.src = image.url;
-          await new Promise((resolve, reject) => {
-            frame.onload = resolve;
-            frame.onerror = reject;
+          await new Promise<void>((resolve, reject) => {
+            frame.onload = () => resolve();
+            frame.onerror = () => reject(new Error(`${name}: wrapper document failed`));
             document.body.append(frame);
           });
-          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
           assert(!messages.length, 'inner SVG ran a callback');
         }
         result[name] = [image.width, image.height];
@@ -63,6 +66,7 @@ export async function checkImages(blockedProbe) {
         const image = await loadSvgImage(code, signal);
         image.dispose();
       } catch (error) {
+        assert(error instanceof Error, `${name}: non-Error rejection`);
         assert(error.message === (name === 'broken' ? 'image' : 'limit'), error.message);
         result[name] = error.message;
         continue;

@@ -30,9 +30,9 @@
 
 import { chmodSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { createCatalogReader } from './src/catalog.js'
-import { fallbackEfforts } from './src/efforts.js'
-import { repairDocument } from './src/patch.js'
+import { createCatalogReader } from './catalog.ts'
+import { fallbackEfforts, type ReasoningEfforts } from './efforts.ts'
+import { repairDocument } from './patch.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'opencode-console-reasoning'
@@ -44,16 +44,38 @@ export const inject = ['profileContext']
 const MIN_INTERVAL_MS = 250
 const DEFAULT_INTERVAL_MS = 2000
 
+export interface HostContext {
+  profileContext?: {
+    home?: string
+  }
+  logger: {
+    info(message: string): void
+    warn(message: string): void
+    debug(message: string): void
+  }
+  effect(effect: () => () => void): unknown
+}
+
+interface PluginOptions {
+  patchPath?: string
+  asarPath?: string
+  mode: 'fill' | 'refresh'
+  intervalMs: number
+  fallbackEfforts: ReasoningEfforts | undefined
+  thinkingBudgets?: object
+  dryRun: boolean
+}
+
 /**
  * Normalize the loader row's config.
  * @param config Raw row config.
  * @returns Options with invalid values replaced by defaults.
  */
-function normalize(config) {
-  const raw = config !== null && typeof config === 'object' ? config : {}
+function normalize(config: unknown): PluginOptions {
+  const raw = config !== null && typeof config === 'object' ? config as Record<string, unknown> : {}
   const interval = Number(raw.intervalMs)
   const budgets = raw.thinkingBudgets !== null && typeof raw.thinkingBudgets === 'object'
-    ? raw.thinkingBudgets
+    ? raw.thinkingBudgets as object
     : undefined
   return {
     patchPath: typeof raw.patchPath === 'string' && raw.patchPath.length > 0 ? raw.patchPath : undefined,
@@ -71,7 +93,7 @@ function normalize(config) {
  * @param path Destination path.
  * @param content Complete document text.
  */
-function writeAtomic(path, content) {
+function writeAtomic(path: string, content: string): void {
   const directory = dirname(path)
   const temporary = join(directory, `.${basename(path)}.${process.pid}.tmp`)
   let mode = 0o600
@@ -90,7 +112,7 @@ function writeAtomic(path, content) {
  * @param ctx Cordis context carrying the profile and a logger.
  * @param config Loader row config.
  */
-export function apply(ctx, config) {
+export function apply(ctx: HostContext, config: unknown): void {
   const options = normalize(config)
   const home = ctx.profileContext?.home
   const patchPath = options.patchPath
@@ -105,11 +127,11 @@ export function apply(ctx, config) {
     log: message => ctx.logger.warn(message),
   })
   const lookup = catalog.lookup()
-  let lastSeen
+  let lastSeen: string | undefined
   let running = false
   let reportedMissingDocument = false
 
-  const run = () => {
+  const run = (): void => {
     if (running) return
     running = true
     try {
@@ -117,7 +139,7 @@ export function apply(ctx, config) {
       try {
         text = readFileSync(patchPath, 'utf8')
       } catch (error) {
-        if (error?.code !== 'ENOENT') throw error
+        if ((error as NodeJS.ErrnoException | null)?.code !== 'ENOENT') throw error
         if (!reportedMissingDocument) {
           reportedMissingDocument = true
           ctx.logger.debug(`opencode-console-reasoning: no home patch at ${patchPath} yet`)

@@ -3,7 +3,19 @@ const SVG = 'http://www.w3.org/2000/svg';
 
 // Only repair a conventional, unambiguous opening tag. No XML/CSS parser or
 // sanitizer: even the repaired input must stay in an image context.
-function withNamespace(code) {
+export interface Size {
+  width: number;
+  height: number;
+}
+
+export interface SvgImage extends Size {
+  url: string;
+  dispose(): void;
+}
+
+export type ImageLoader = (code: string, signal: AbortSignal) => Promise<SvgImage>;
+
+function withNamespace(code: string): string {
   const root = /^(?:<\?xml\s[^?]*\?>\s*)?<svg(?=[\s/>])/.exec(code);
   if (!root) return code;
   const opening = /^(?:[^<>"']|"[^"]*"|'[^']*')*>/.exec(code.slice(root[0].length));
@@ -11,10 +23,10 @@ function withNamespace(code) {
   return `${root[0]} xmlns="${SVG}"${code.slice(root[0].length)}`;
 }
 
-function measure(src, signal) {
+function measure(src: string, signal: AbortSignal): Promise<Size> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    function finish(error) {
+    function finish(error?: unknown) {
       signal.removeEventListener('abort', abort);
       img.onload = img.onerror = null;
       const { naturalWidth: width, naturalHeight: height } = img;
@@ -34,7 +46,7 @@ function measure(src, signal) {
 
 /** Only the fixed wrapper gets a navigable, same-origin Blob URL. The inner
  * SVG remains an image even if the wrapper is opened as a document. */
-export async function loadSvgImage(code, signal) {
+export async function loadSvgImage(code: string, signal: AbortSignal): Promise<SvgImage> {
   signal.throwIfAborted();
   if (code.length > MAX_CHARS) throw new RangeError('limit');
   const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(withNamespace(code.trim()))}`;

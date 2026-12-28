@@ -1,16 +1,30 @@
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPreview, previewInput, previewStatus } from '../src/preview.js';
-import { MAX_CHARS } from '../src/image.js';
+import { createPreview, previewInput, previewStatus } from '../src/preview.ts';
+import type { PreviewStatus } from '../src/preview.ts';
+import { MAX_CHARS } from '../src/image.ts';
+import type { SvgImage } from '../src/image.ts';
+import { errorSnapshot, readySnapshot } from './helpers.ts';
 
 const a = '<svg><circle r="10"/></svg>';
 const b = '<svg><rect width="10" height="10"/></svg>';
 
-function fixture(t) {
-  const calls = [], released = [];
+interface ControlledCall {
+  code: string;
+  signal: AbortSignal;
+  image: SvgImage;
+  succeed: () => void;
+  reject: (reason?: unknown) => void;
+}
+
+function fixture(t: TestContext) {
+  const calls: ControlledCall[] = [], released: string[] = [];
   const owner = createPreview((code, signal) => {
-    const { promise, resolve, reject } = Promise.withResolvers();
-    const image = { url: `blob:${calls.length}`, dispose: () => released.push(image.url) };
+    const { promise, resolve, reject } = Promise.withResolvers<SvgImage>();
+    const image: SvgImage = {
+      url: `blob:${calls.length}`, width: 48, height: 32, dispose: () => released.push(image.url),
+    };
     calls.push({ code, signal, image, succeed: () => resolve(image), reject });
     return promise;
   });
@@ -65,7 +79,7 @@ test('A → B → A before loading coalesces; stale display errors cannot revoke
   calls[1].succeed();
   await next;
   owner.failImage(calls[0].image);
-  assert.equal(owner.getSnapshot().image, calls[1].image);
+  assert.equal(readySnapshot(owner).image, calls[1].image);
   owner.failImage(calls[1].image);
   assert.equal(previewStatus(owner.getSnapshot(), b, true), 'source');
   assert.equal(previewStatus(owner.getSnapshot(), b, false), 'error');
@@ -87,7 +101,7 @@ test('in-flight A → B → A discards late successes and errors by request iden
   calls[0].succeed();
   calls[1].reject(new Error('late'));
   await Promise.all([first, second]);
-  assert.equal(owner.getSnapshot().image, calls[2].image);
+  assert.equal(readySnapshot(owner).image, calls[2].image);
   assert.deepEqual(released, ['blob:0']);
   owner.dispose();
   assert.deepEqual(released, ['blob:0', 'blob:2']);
@@ -102,7 +116,7 @@ test('failure waits for settlement without retry and later valid input recovers'
   assert.equal(previewStatus(owner.getSnapshot(), a, true), 'source');
   await owner.update(a);
   assert.equal(previewStatus(owner.getSnapshot(), a, false), 'error');
-  assert.equal(owner.getSnapshot().reason, 'image');
+  assert.equal(errorSnapshot(owner).reason, 'image');
   const next = owner.update(b);
   await Promise.resolve();
   calls[1].succeed();
@@ -111,13 +125,13 @@ test('failure waits for settlement without retry and later valid input recovers'
   const preview = createPreview();
   t.after(() => preview.dispose());
   await preview.update(previewInput(a + ' '.repeat(MAX_CHARS), false));
-  assert.equal(preview.getSnapshot().reason, 'limit');
+  assert.equal(errorSnapshot(preview).reason, 'limit');
 });
 
 test('dispose before and during loading stops publication and cleans up late handoff', async t => {
   for (const started of [false, true]) {
     const { owner, calls, released } = fixture(t);
-    const events = [];
+    const events: PreviewStatus[] = [];
     owner.subscribe(() => events.push(owner.getSnapshot().status));
     const pending = owner.update(a);
     if (started) await Promise.resolve();

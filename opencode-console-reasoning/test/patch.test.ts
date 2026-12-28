@@ -1,10 +1,29 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createCatalogReader } from '../src/catalog.js'
-import { findConsoleBlock, repairDocument } from '../src/patch.js'
+import { createCatalogReader, type CatalogLookup } from '../src/catalog.ts'
+import { findConsoleBlock, repairDocument } from '../src/patch.ts'
+
+interface TestModel {
+  id: string
+  name: string
+  contextWindow: number
+  maxTokens: number
+  input: string[]
+  reasoningEfforts?: Record<string, string | null>
+  compat?: Record<string, unknown>
+}
+
+interface TestProvider {
+  displayName: string
+  api: string
+  baseURL: string
+  apiKeyEnv: string
+  models: TestModel[]
+  thinkingBudgets?: Record<string, number>
+}
 
 /** What the installed catalog knows about these console models. */
-const CATALOG = {
+const CATALOG: Record<string, unknown> = {
   'opencode-go': {
     'anthropic-messages': {
       'chat:glm-5.3': {
@@ -31,11 +50,11 @@ const FALLBACK = { off: null, low: 'low', medium: 'medium', high: 'high' }
  * Build the lookup the plugin uses, over the fixture catalog.
  * @returns `(route, id) => entry | undefined`.
  */
-function lookupOf() {
+function lookupOf(): CatalogLookup {
   return createCatalogReader({
     roots: [{ kind: 'dir', path: '/virtual' }],
     readText: (_root, relativePath) => {
-      const provider = relativePath.split('/').at(-1).replace(/\.json$/, '')
+      const provider = relativePath.split('/').at(-1)!.replace(/\.json$/, '')
       const document = CATALOG[provider]
       if (document === undefined) throw new Error(`ENOENT ${relativePath}`)
       return JSON.stringify(document)
@@ -48,7 +67,7 @@ function lookupOf() {
  * @param providers Provider dict to embed.
  * @returns Complete patch document text.
  */
-function documentWith(providers) {
+function documentWith(providers: unknown): string {
   return [
     '# a user row before the block',
     '- {"id":"custom-row","config":{"keep":true}}',
@@ -64,7 +83,7 @@ function documentWith(providers) {
 }
 
 /** Providers shaped exactly like the console writes them: no reasoning metadata. */
-function consoleProviders() {
+function consoleProviders(): Record<string, TestProvider> {
   return {
     opencode: {
       displayName: 'Personal / OpenCode',
@@ -96,13 +115,14 @@ function consoleProviders() {
  * @param text Patch document text.
  * @returns The row's provider dict.
  */
-function providersOf(text) {
+function providersOf(text: string): Record<string, TestProvider> {
   const lines = text.split('\n')
-  const block = findConsoleBlock(lines)
+  const block = findConsoleBlock(lines)!
   const row = lines.slice(block.start, block.end)
     .filter(line => line.trim().startsWith('- '))
     .map(line => JSON.parse(line.trim().slice(2)))
-    .find(value => value.id === 'llm-pi-ai')
+    .find(value => value.id === 'llm-pi-ai') as { config: { providers: Record<string, TestProvider> } } | undefined
+  if (row === undefined) throw new Error('llm-pi-ai row missing from fixture')
   return row.config.providers
 }
 

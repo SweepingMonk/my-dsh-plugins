@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { createPreview, previewInput, previewStatus } from './preview.js';
-import { clampZoom, fitZoom, wheelZoom, zoomPercent } from './zoom.js';
-import { css, Icon } from './preview-ui.jsx';
+import type { ComponentType, ReactNode } from 'react';
+import type { SvgImage, Size } from './image.ts';
+import { createPreview, previewInput, previewStatus } from './preview.ts';
+import type { PreviewErrorReason, PreviewOwner, PreviewSnapshot, PreviewStatus } from './preview.ts';
+import { clampZoom, fitZoom, wheelZoom, zoomPercent } from './zoom.ts';
+import { css, Icon } from './preview-ui.tsx';
 
 const NS = 'localMarkdownSvg';
 const VERSION = typeof __PLUGIN_VERSION__ === 'undefined' ? '0.0.0' : __PLUGIN_VERSION__;
@@ -24,40 +27,73 @@ const dictionaries = {
     fit: '适应窗口', actual: '原始大小',
   },
 };
-const diagnostics = new Map();
-const zoomDiagnostics = new Map();
-const readEmpty = () => null;
+type MessageKey = keyof typeof dictionaries.en;
+type Translate = (key: MessageKey) => string;
+
+interface SvgDiagnostic {
+  state: PreviewStatus;
+  streaming: boolean;
+  characters: number;
+  reason: PreviewErrorReason | undefined;
+  view: 'preview' | 'source';
+  imageLoaded: boolean;
+}
+
+interface ZoomDiagnostic {
+  open: true;
+  scale: number;
+  mode: 'fit' | 'fixed';
+  imageLoaded: boolean;
+  intrinsicSize: Size;
+  viewport: { width: number | undefined; height: number | undefined };
+  renderedSize: { width: number | undefined; height: number | undefined };
+  expectedSize: Size;
+}
+
+const diagnostics = new Map<symbol, SvgDiagnostic>();
+const zoomDiagnostics = new Map<symbol, () => ZoomDiagnostic>();
+const readEmpty = (): PreviewSnapshot | null => null;
 const noSubscribe = () => () => {};
 
-function ZoomPreview({ resource, t, id, onClose, onImageError, description }) {
-  const dialog = useRef(null);
-  const closeButton = useRef(null);
-  const viewport = useRef(null);
-  const image = useRef(null);
-  const percentButton = useRef(null);
+interface ZoomPreviewProps {
+  resource: SvgImage;
+  t: Translate;
+  id: symbol;
+  onClose: () => void;
+  onImageError: () => void;
+  description: string;
+}
+
+function ZoomPreview({ resource, t, id, onClose, onImageError, description }: ZoomPreviewProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const image = useRef<HTMLImageElement>(null);
+  const percentButton = useRef<HTMLButtonElement>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const { width, height } = resource;
   const [bounds, setBounds] = useState({ width: 1, height: 1 });
   const [fitRevision, setFitRevision] = useState(0);
-  const [preference, setPreference] = useState(null);
+  const [preference, setPreference] = useState<number | null>(null);
   const fit = fitZoom(resource, bounds);
   const scale = preference ?? fit;
   const percent = zoomPercent(scale);
-  const zoom = value => {
+  const zoom = (value: number): void => {
     setOptionsOpen(false);
     setPreference(clampZoom(value));
   };
-  function chooseScale(value) {
+  function chooseScale(value: number | null): void {
     setPreference(value);
     if (value === null) setFitRevision(revision => revision + 1);
     setOptionsOpen(false);
     percentButton.current?.focus({ preventScroll: true });
   }
-  const latest = useRef(null);
+  const latest = useRef({ scale, zoom });
   latest.current = { scale, zoom };
   useEffect(() => {
     const node = dialog.current;
-    const previousFocus = node.ownerDocument.activeElement;
+    if (!node) return;
+    const previousFocus = node.ownerDocument.activeElement as HTMLElement | null;
     node.showModal();
     closeButton.current?.focus();
     return () => {
@@ -67,11 +103,12 @@ function ZoomPreview({ resource, t, id, onClose, onImageError, description }) {
   }, []);
   useEffect(() => {
     const node = viewport.current;
+    if (!node) return;
     const measure = () => setBounds({ width: node.clientWidth, height: node.clientHeight });
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
-    const wheel = event => {
+    const wheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
       event.stopPropagation();
@@ -94,7 +131,7 @@ function ZoomPreview({ resource, t, id, onClose, onImageError, description }) {
         expectedSize: { width: width * scale, height: height * scale },
       };
     });
-    return () => zoomDiagnostics.delete(id);
+    return () => { zoomDiagnostics.delete(id); };
   }, [id, scale, preference, width, height, bounds]);
   useEffect(() => {
     // Explicit dimensions avoid inherited Markdown image rules overriding zoom.
@@ -104,11 +141,14 @@ function ZoomPreview({ resource, t, id, onClose, onImageError, description }) {
     node.style.setProperty('height', `${height * scale}px`, 'important');
     node.style.setProperty('max-width', 'none', 'important');
     node.style.setProperty('max-height', 'none', 'important');
-    if (preference === null) { viewport.current.scrollLeft = 0; viewport.current.scrollTop = 0; }
+    if (preference === null && viewport.current) {
+      viewport.current.scrollLeft = 0;
+      viewport.current.scrollTop = 0;
+    }
   }, [width, height, scale, preference, fitRevision]);
   // The empty parts of the viewport are the mask; ignore drags from the image.
   const maskPress = useRef(false);
-  function isMask(target) {
+  function isMask(target: EventTarget | null): boolean {
     return target === dialog.current || target === viewport.current || target === image.current?.parentElement;
   }
   return <dialog ref={dialog} className="local-svg-zoom-dialog" data-window-drag-exclude="" aria-label={t('enlarge')}
@@ -158,11 +198,18 @@ function ZoomPreview({ resource, t, id, onClose, onImageError, description }) {
   </dialog>;
 }
 
-function SvgFence({ code, streaming, children, t }) {
+interface SvgFenceProps {
+  code: string;
+  streaming: boolean;
+  children?: ReactNode;
+  t: Translate;
+}
+
+function SvgFence({ code, streaming, children, t }: SvgFenceProps) {
   const input = previewInput(code, streaming);
   const [id] = useState(() => Symbol());
-  const [owner, setOwner] = useState(null);
-  const [view, setView] = useState('preview');
+  const [owner, setOwner] = useState<PreviewOwner | null>(null);
+  const [view, setView] = useState<'preview' | 'source' | 'zoom'>('preview');
   // Setup and cleanup own the same instance, including in React Strict Mode.
   useEffect(() => {
     const preview = createPreview();
@@ -173,21 +220,28 @@ function SvgFence({ code, streaming, children, t }) {
     setView('preview');
     owner?.update(input);
   }, [owner, input]);
-  const snapshot = useSyncExternalStore(owner?.subscribe ?? noSubscribe, owner?.getSnapshot ?? readEmpty);
+  const snapshot = useSyncExternalStore<PreviewSnapshot | null>(
+    owner?.subscribe ?? noSubscribe, owner?.getSnapshot ?? readEmpty,
+  );
   // A replacement can paint before its effect runs. Never display the retired URL.
   const status = previewStatus(snapshot, input, streaming);
-  const ready = status === 'ready';
-  const error = status === 'error';
-  const current = ready || error ? snapshot : null;
+  const current = snapshot?.code === input
+    && (snapshot.status === 'ready' || snapshot.status === 'error')
+    && status === snapshot.status ? snapshot : null;
+  const ready = current?.status === 'ready';
+  const error = current?.status === 'error';
   const preview = ready && view !== 'source';
   const description = t('diagram');
-  const failImage = () => owner.failImage(current.image);
+  const failImage = () => {
+    if (current?.status === 'ready') owner?.failImage(current.image);
+  };
   useEffect(() => {
     diagnostics.set(id, {
-      state: status, streaming, characters: code.length, reason: current?.reason,
+      state: status, streaming, characters: code.length,
+      reason: current?.status === 'error' ? current.reason : undefined,
       view: preview ? 'preview' : 'source', imageLoaded: ready,
     });
-    return () => diagnostics.delete(id);
+    return () => { diagnostics.delete(id); };
   }, [id, current, code.length, preview, ready, status, streaming]);
 
   if (status === 'source') return children;
@@ -195,7 +249,7 @@ function SvgFence({ code, streaming, children, t }) {
     <style>{css}</style>
     <figure className="local-svg-diagram" data-svg-state={error ? 'error' : ready ? 'ready' : 'loading'}
       data-view={preview ? 'preview' : 'source'} aria-label={t('diagram')}>
-      {ready ? <div className="local-svg-header">
+      {current?.status === 'ready' ? <div className="local-svg-header">
         {preview && <span className="local-svg-language">svg</span>}
         <div className="local-svg-actions">
           <button type="button" className={preview ? 'local-svg-button' : 'local-svg-button local-svg-back'}
@@ -207,20 +261,52 @@ function SvgFence({ code, streaming, children, t }) {
             onClick={() => setView('zoom')}><Icon name="expand" /></button>}
         </div>
       </div> : <div className="local-svg-note" role={error ? 'alert' : 'status'}>
-        {t(error ? current.reason : 'loading')}
+        {t(current?.status === 'error' ? current.reason : 'loading')}
       </div>}
-      {preview ? <button type="button" className="local-svg-image-button" onClick={() => setView('zoom')}
+      {preview && current?.status === 'ready' ? <button type="button" className="local-svg-image-button" onClick={() => setView('zoom')}
         aria-label={`${t('enlarge')} · ${description}`}>
         <img key={current.image.url} src={current.image.url} alt={description} draggable={false} onError={failImage} />
       </button> : children}
-      {preview && view === 'zoom' && <ZoomPreview key={current.image.url} resource={current.image} t={t} id={id}
+      {preview && view === 'zoom' && current?.status === 'ready' && <ZoomPreview key={current.image.url} resource={current.image} t={t} id={id}
         description={description} onImageError={failImage} onClose={() => setView('preview')} />}
     </figure>
   </>;
 }
 
 export const inject = ['slots', 'locale'];
-export function apply(ctx) {
+
+interface CordisInspect {
+  register(options: {
+    manifest: {
+      id: string;
+      description: string;
+      methods: {
+        name: string;
+        description: string;
+        inputSchema: Record<string, unknown>;
+        outputSchema: Record<string, unknown>;
+      }[];
+    };
+    query(method: string): Promise<unknown>;
+  }): () => void;
+}
+
+interface SvgPluginContext {
+  effect(setup: () => (() => void) | void): void;
+  locale: {
+    register(namespace: string, dictionaries: Record<string, Record<string, string>>): () => void;
+  };
+  get(name: 'cordisInspect'): CordisInspect | undefined;
+  slots: {
+    inject(name: string, factory: () => unknown): void;
+    register(
+      meta: { name: string; key: string; id: string; locale: string },
+      component: ComponentType<SvgFenceProps>,
+    ): () => void;
+  };
+}
+
+export function apply(ctx: SvgPluginContext): void {
   ctx.effect(() => ctx.locale.register(NS, dictionaries));
   const inspect = ctx.get('cordisInspect');
   if (inspect) ctx.effect(() => inspect.register({

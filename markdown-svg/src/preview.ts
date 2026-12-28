@@ -1,8 +1,28 @@
-import { MAX_CHARS, loadSvgImage } from './image.js';
+import { MAX_CHARS, loadSvgImage } from './image.ts';
+import type { ImageLoader, SvgImage } from './image.ts';
+
+export type PreviewErrorReason = 'limit' | 'image';
+
+export type PreviewSnapshot =
+  | { status: 'source'; code: string }
+  | { status: 'loading'; code: string }
+  | { status: 'ready'; code: string; image: SvgImage }
+  | { status: 'error'; code: string; reason: PreviewErrorReason }
+  | { status: 'disposed'; code: string };
+
+export type PreviewStatus = PreviewSnapshot['status'];
+
+export interface PreviewOwner {
+  getSnapshot(): PreviewSnapshot;
+  subscribe(listener: () => void): () => void;
+  update(code: string): Promise<void>;
+  failImage(image: SvgImage): void;
+  dispose(): void;
+}
 
 // Cheap negative filter, never proof of completeness. In particular, most
 // self-closing drawing elements must not reload the growing document.
-export function previewInput(code, streaming) {
+export function previewInput(code: string, streaming: boolean): string {
   // Keep the limit on the original source, including surrounding whitespace.
   if (code.length > MAX_CHARS) return streaming || !code.trim() ? '' : code;
   const input = code.trim();
@@ -16,21 +36,23 @@ export function previewInput(code, streaming) {
 
 // Don't reset a ready image (or the user's view) when only the surrounding
 // message settles. A rejected candidate can expose its reason at that point.
-export function previewStatus(snapshot, input, streaming) {
+export function previewStatus(
+  snapshot: PreviewSnapshot | null | undefined, input: string, streaming: boolean,
+): PreviewStatus {
   if (!input) return 'source';
   const status = snapshot?.code === input ? snapshot.status : 'loading';
   return streaming && status !== 'ready' ? 'source' : status;
 }
 
 /** A single fence owns one pending request or one loaded image, never both. */
-export function createPreview(load = loadSvgImage) {
-  let snapshot = { status: 'source', code: '' };
-  let pending;
-  const listeners = new Set();
-  function publish(next) {
+export function createPreview(load: ImageLoader = loadSvgImage): PreviewOwner {
+  let snapshot: PreviewSnapshot = { status: 'source', code: '' };
+  let pending: AbortController | undefined;
+  const listeners = new Set<() => void>();
+  function publish(next: PreviewSnapshot): void {
     const previous = snapshot;
     snapshot = next;
-    previous.image?.dispose();
+    if (previous.status === 'ready') previous.image.dispose();
     for (const listener of listeners) listener();
   }
   return {
@@ -44,13 +66,13 @@ export function createPreview(load = loadSvgImage) {
       pending?.abort();
       pending = undefined;
       if (!code) return publish({ status: 'source', code });
-      const request = { status: 'loading', code };
+      const request = { status: 'loading' as const, code };
       publish(request);
       // Coalesce immediate replacements and skip React Strict Mode teardown.
       await Promise.resolve();
       if (snapshot !== request) return;
       pending = new AbortController();
-      let image;
+      let image: SvgImage;
       try {
         image = await load(code, pending.signal);
       } catch (error) {

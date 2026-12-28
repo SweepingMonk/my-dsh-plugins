@@ -13,11 +13,16 @@
  * @module @local/opencode-console-reasoning/efforts
  */
 
+import type { CatalogModel } from './catalog.ts'
+
 /** Every pi-ai thinking level, in escalation order. */
-export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+
+export type ThinkingLevel = typeof THINKING_LEVELS[number]
+export type ReasoningEfforts = Partial<Record<ThinkingLevel, string | null>>
 
 /** Levels pi-ai treats as unsupported when the map leaves them out. */
-const OPT_IN_LEVELS = new Set(['xhigh', 'max'])
+const OPT_IN_LEVELS = new Set<ThinkingLevel>(['xhigh', 'max'])
 
 /**
  * Derive the efforts dict for one catalog model.
@@ -25,14 +30,14 @@ const OPT_IN_LEVELS = new Set(['xhigh', 'max'])
  * @returns The offered levels, or `false` for a catalog model known not to reason,
  *   or `undefined` when the entry cannot be expressed as an effort list.
  */
-export function effortsFromCatalogModel(model) {
+export function effortsFromCatalogModel(model: CatalogModel | null | undefined): ReasoningEfforts | false | undefined {
   if (model === null || typeof model !== 'object') return undefined
   if (model.reasoning === false) return false
   if (model.reasoning !== true) return undefined
   const map = model.thinkingLevelMap !== null && typeof model.thinkingLevelMap === 'object'
     ? model.thinkingLevelMap
     : {}
-  const efforts = {}
+  const efforts: ReasoningEfforts = {}
   for (const level of THINKING_LEVELS) {
     const wire = map[level]
     if (wire === null) continue
@@ -64,10 +69,11 @@ export function effortsFromCatalogModel(model) {
  * @param fallback Configured fallback: `false` disables it, omitted uses the default ladder.
  * @returns The efforts to write, or `undefined` when the fallback is disabled.
  */
-export function fallbackEfforts(fallback) {
+export function fallbackEfforts(fallback: unknown): ReasoningEfforts | undefined {
   if (fallback === false) return undefined
   if (fallback === undefined || fallback === null) {
     return { off: null, low: 'low', medium: 'medium', high: 'high' }
   }
-  return Object.keys(fallback).length === 0 ? undefined : { ...fallback }
+  const value = fallback as Record<string, unknown>
+  return Object.keys(value).length === 0 ? undefined : { ...value } as ReasoningEfforts
 }

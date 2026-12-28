@@ -3,8 +3,20 @@ import test from 'node:test'
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { apply } from '../index.js'
-import { isFile } from '../src/asar.js'
+import { apply, type HostContext } from '../src/index.ts'
+import { isFile } from '../src/asar.ts'
+
+interface TestModel {
+  id: string
+  name: string
+  contextWindow: number
+  maxTokens: number
+  input: string[]
+  reasoningEfforts?: Record<string, string | null>
+  compat?: Record<string, unknown>
+}
+
+type LogEntry = ['info' | 'warn' | 'debug', string]
 
 /** The catalog shipped with the running Harness; absent on other machines. */
 const ASAR = process.env.DSH_ASAR ?? '/Applications/DeepSeek Harness.app/Contents/Resources/app.asar'
@@ -16,7 +28,7 @@ const CATALOG_AVAILABLE = isFile(ASAR)
  * @param timeoutMs Upper bound for the wait.
  * @returns Whether the predicate became true.
  */
-async function waitFor(predicate, timeoutMs = 4000) {
+async function waitFor(predicate: () => boolean, timeoutMs = 4000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     if (predicate()) return true
@@ -30,7 +42,7 @@ async function waitFor(predicate, timeoutMs = 4000) {
  * @param models Provider models to list.
  * @returns Patch document text.
  */
-function consoleDocument(models) {
+function consoleDocument(models: TestModel[]): string {
   const providers = {
     'opencode-go': {
       displayName: 'OpenCode Go',
@@ -52,11 +64,11 @@ function consoleDocument(models) {
 }
 
 /** The models the fixture lists: three the catalog describes, one it does not. */
-const MODELS = [
+const MODELS: TestModel[] = [
   { id: 'opencode-go/glm-5.3', name: 'GLM-5.3', contextWindow: 1000000, maxTokens: 131072, input: ['text'] },
   { id: 'opencode-go/claude-haiku-5-5', name: 'Claude Haiku 5.5', contextWindow: 1000000, maxTokens: 128000, input: ['text', 'image'] },
   { id: 'opencode-go/kimi-k3', name: 'Kimi K3', contextWindow: 1048576, maxTokens: 1048576, input: ['text', 'image'] },
-  { id: 'opencode-go/hy4', name: 'Hy4', contextWindow: 1048576, maxTokens: 65536, input: ['text', 'image'] },
+  { id: 'opencode-go/__dsh_reasoning_test_unknown__', name: 'Hy4', contextWindow: 1048576, maxTokens: 65536, input: ['text', 'image'] },
 ]
 
 /**
@@ -64,10 +76,10 @@ const MODELS = [
  * @param home Directory holding the patch document.
  * @returns The stub, its log, and a disposer.
  */
-function fakeContext(home) {
-  const log = []
-  let dispose
-  const ctx = {
+function fakeContext(home: string) {
+  const log: LogEntry[] = []
+  let dispose: (() => void) | undefined
+  const ctx: HostContext = {
     profileContext: { home },
     logger: {
       info: message => log.push(['info', message]),
@@ -87,11 +99,12 @@ function fakeContext(home) {
  * @param text Patch document text.
  * @returns Models by route, in file order.
  */
-function modelsOf(text) {
+function modelsOf(text: string): TestModel[] {
   const row = text.split('\n')
     .filter(line => line.startsWith('- ') && line.includes('"llm-pi-ai"'))
     .map(line => JSON.parse(line.slice(2)))
-    .at(-1)
+    .at(-1) as { config: { providers: Record<string, { models: TestModel[] }> } } | undefined
+  if (row === undefined) throw new Error('llm-pi-ai row missing from fixture')
   return row.config.providers['opencode-go'].models
 }
 
@@ -99,10 +112,10 @@ function modelsOf(text) {
  * Strip the fields the plugin writes, as a console sync would.
  * @param path Patch document path.
  */
-function simulateConsoleSync(path) {
+function simulateConsoleSync(path: string): void {
   const rewritten = readFileSync(path, 'utf8').split('\n').map(line => {
     if (!line.startsWith('- ') || !line.includes('"llm-pi-ai"')) return line
-    const row = JSON.parse(line.slice(2))
+    const row = JSON.parse(line.slice(2)) as { config: { providers: Record<string, { models: TestModel[] }> } }
     for (const profile of Object.values(row.config.providers)) {
       for (const model of profile.models) {
         delete model.reasoningEfforts

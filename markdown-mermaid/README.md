@@ -48,12 +48,13 @@
 ```sh
 npm run typecheck
 node build.mjs
-node --check client.js
+node --check dist/index.js
+node --check dist/client.js
 node --test --test-timeout=5000 test/*.test.ts
 npm run test:browser   # 需要 Chrome；可用 CHROME_PATH 指定路径
 ```
 
-生产源码位于 `src/` 的 `.ts` / `.tsx` 文件，测试同样使用 TypeScript（`.test.ts` / `.browser.ts`）。当前在 Node 26.12 下由原生类型剥离直接执行 `.ts` 测试；`npm run typecheck` 使用 TypeScript 5.9.3 做 strict 检查。
+生产源码位于 `src/` 的 `.ts` / `.tsx` 文件，测试同样使用 TypeScript（`.test.ts` / `.browser.ts`）。`node build.mjs` 分别生成 `dist/index.js`（Host）和 `dist/client.js`（Client）；`dist/` 不纳入 Git，修改源码后须先重新构建再测试产物、安装或更新插件。当前在 Node 26.12 下由原生类型剥离直接执行 `.ts` 测试；`npm run typecheck` 使用 TypeScript 5.9.3 做 strict 检查。
 
 测试覆盖主题配置、渲染队列、单图生命周期、缩放（含超长图的滚轮方向和比例显示）、适配器初始化复用，以及构建产物的惰性模块注册 smoke test。
 

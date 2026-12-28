@@ -53,7 +53,7 @@ DSH `0.3.0-rc.4` 优先使用 `web.searchProvider` / `web.fetchProvider`，未�
 
 ## 开发与验证
 
-源码在 `src/index.ts`，`pnpm run build` 用 TypeScript 编译器生成已入库的 `dist/index.js`；修改源码后必须重新构建，不要手改产物。包入口指向新的构建产物，加载器使用的包名与插件条目没有变化。
+源码在 `src/index.ts`，`pnpm run build` 用 TypeScript 编译器生成不纳入 Git 的 `dist/index.js`；修改源码后必须重新构建，不要手改产物。包入口指向构建产物，加载器使用的包名与插件条目没有变化。
 
 当前兼容与类型检查基线为 DSH `0.3.0-rc.4`（Cordis `4.2.1`、Schemastery `3.20.1`）。
 
