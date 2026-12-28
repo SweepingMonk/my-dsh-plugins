@@ -22,7 +22,7 @@ function isFailure(value) {
 /** Read an MR's commits by its recorded merge base and head, then verify the MR did not move while paging. */
 export async function readCommits(cli, ref, version, signal, limit = 250) {
     if (!Number.isSafeInteger(limit) || limit <= 0)
-        throw new Error('codebase-mr-review: the commit limit must be positive');
+        throw new Error('dsh-forge-codebase: the commit limit must be positive');
     const pages = new Map();
     const positions = [];
     const seen = new Set();

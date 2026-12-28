@@ -151,6 +151,34 @@ test('description and state changes map from detail', () => {
   assert.deepEqual(stateChangesOf('merged', false), [])
 })
 
+test('multi-commit snapshots retain their source ref without enabling rebase', () => {
+  const multi = detail()
+  multi.merge_request = {
+    ...(multi.merge_request as Record<string, unknown>),
+    SourceBranchName: null,
+    SourceRepoId: null,
+    DivergedCommitsCount: 1,
+  }
+  multi.version = { ...(multi.version as Record<string, unknown>), SourceRef: 'refs/merge-requests/66/166/18' }
+  const sources = {
+    ref: changeRequestFromUrl(URL)!,
+    detail: multi,
+    repository: { CurrentUser: { CanWrite: true } },
+    additions: 0,
+    deletions: 0,
+  }
+  const snapshot = snapshotFrom(sources)
+  assert.equal(snapshot?.headBranch, 'refs/merge-requests/66/166/18')
+  assert.equal(snapshot?.headSha, 'head-2')
+  assert.deepEqual(snapshot?.branchUpdates, [])
+
+  const noRef = {
+    ...multi,
+    version: { ...(multi.version as Record<string, unknown>), SourceRef: undefined },
+  }
+  assert.equal(snapshotFrom({ ...sources, detail: noRef })?.headBranch, 'head-2')
+})
+
 test('checks map from compact status items', () => {
   const checks = checksFrom({
     check_runs: {
@@ -158,10 +186,11 @@ test('checks map from compact status items', () => {
         { name: 'unit', status: 'completed', conclusion: 'succeeded', updated_at: '2026-12-01T01:00:00Z' },
         { name: 'lint', status: 'in_progress', conclusion: null, details_url: 'https://example.test/lint' },
         { name: 'it', status: 'completed', conclusion: 'failed' },
+        { name: 'analysis', status: 'completed', conclusion: 'warning' },
       ],
     },
   })
-  assert.deepEqual(checks.map(check => check.state), ['success', 'pending', 'failure'])
+  assert.deepEqual(checks.map(check => check.state), ['success', 'pending', 'failure', 'failure'])
   assert.equal(checks[1]?.completedAt, null)
   assert.equal(checks[2]?.completedAt, null)
 })

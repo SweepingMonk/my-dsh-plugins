@@ -17,7 +17,7 @@ async function versionOf(cli, ref, signal) {
     const repositoryId = text(mr.TargetRepoId);
     const version = isRecord(result.value.version) ? result.value.version : latestVersion(mr);
     const headSha = text(version?.SourceCommitId);
-    const headBranch = text(mr.SourceBranchName);
+    const headBranch = text(mr.SourceBranchName) ?? text(version?.SourceRef) ?? headSha;
     const baseBranch = text(mr.TargetBranchName);
     if (mrId === undefined || repositoryId === undefined || headSha === undefined || headBranch === undefined || baseBranch === undefined) {
         return failed('Codebase returned no complete merge request identity, version or branch pair');

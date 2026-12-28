@@ -88,7 +88,7 @@
 
 ## 开发
 
-在 `codebase-mr-review/` 下：
+在 `dsh-forge-codebase/` 下：
 
 ```sh
 pnpm run typecheck

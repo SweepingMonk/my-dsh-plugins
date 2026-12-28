@@ -36,6 +36,7 @@ import {
   briefOf,
   changeRequestFromUrl,
   changeRequestUrl,
+  checkRunIsFailure,
   descriptionFromDetail,
   FORGE,
   HOST,
@@ -334,7 +335,7 @@ export function createCodebaseProvider(options: CodebaseProviderOptions): ForgeP
     if (complete !== undefined && complete.ok) {
       if (complete.value.headSha.toLowerCase() !== comparison.headSha.toLowerCase()) return { code: 'stale', message: 'Check runs belong to another merge request head' }
       const checkRuns = complete.value.items
-      const failed = checkRuns.some(item => ['failed', 'failure', 'cancelled', 'canceled', 'error', 'timed_out'].includes(String(item.Conclusion).toLowerCase()))
+      const failed = checkRuns.some(checkRunIsFailure)
       const pending = checkRuns.some(item => !['completed', 'complete', 'finished'].includes(String(item.Status).toLowerCase()))
       const summary = checkRuns.length === 0 ? 'no_checks' : failed ? 'some_failed' : pending ? 'running' : complete.value.unknownCount > 0 ? 'unknown' : 'all_passed'
       fullStatus = { ...status, check_runs: { ...status.check_runs, items: checkRuns, summary, unknown_count: complete.value.unknownCount, truncated: false } }

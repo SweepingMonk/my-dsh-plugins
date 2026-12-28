@@ -8,7 +8,7 @@ import { readCompleteChecks, rerunChecks as rerunCodebaseChecks } from './checks
 import { compareCommits, readCommits } from './commits.js';
 import { requestReviews as requestCodebaseReviews, reviewerCandidates as codebaseReviewerCandidates, setAutoMerge as setCodebaseAutoMerge, updateBranch as updateCodebaseBranch, } from './overview.js';
 import { submitReview as submitCodebaseReview, writeReview as writeCodebaseReview, } from './review-writes.js';
-import { activityFrom, BASE_URL, briefOf, changeRequestFromUrl, changeRequestUrl, descriptionFromDetail, FORGE, HOST, isRecord, latestVersion, repoPathOf, repositoryFromRemote, reviewDataFrom, snapshotFrom, summaryFromSearchItem, viewedFilesFrom, } from './mapping.js';
+import { activityFrom, BASE_URL, briefOf, changeRequestFromUrl, changeRequestUrl, checkRunIsFailure, descriptionFromDetail, FORGE, HOST, isRecord, latestVersion, repoPathOf, repositoryFromRemote, reviewDataFrom, snapshotFrom, summaryFromSearchItem, viewedFilesFrom, } from './mapping.js';
 import { buildPatch } from './patch.js';
 // Keep repository status, merge-request version, and action failures in their own modules.
 function isString(value) {
@@ -256,7 +256,7 @@ export function createCodebaseProvider(options) {
             if (complete.value.headSha.toLowerCase() !== comparison.headSha.toLowerCase())
                 return { code: 'stale', message: 'Check runs belong to another merge request head' };
             const checkRuns = complete.value.items;
-            const failed = checkRuns.some(item => ['failed', 'failure', 'cancelled', 'canceled', 'error', 'timed_out'].includes(String(item.Conclusion).toLowerCase()));
+            const failed = checkRuns.some(checkRunIsFailure);
             const pending = checkRuns.some(item => !['completed', 'complete', 'finished'].includes(String(item.Status).toLowerCase()));
             const summary = checkRuns.length === 0 ? 'no_checks' : failed ? 'some_failed' : pending ? 'running' : complete.value.unknownCount > 0 ? 'unknown' : 'all_passed';
             fullStatus = { ...status, check_runs: { ...status.check_runs, items: checkRuns, summary, unknown_count: complete.value.unknownCount, truncated: false } };

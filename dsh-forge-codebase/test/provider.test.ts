@@ -355,6 +355,29 @@ test('fetch refuses fallback or unverifiable statistics and can recover without 
   assert.ok(calls.every(args => args[4] !== 'diff'))
 })
 
+test('warning checks remain a failure instead of blocking the whole snapshot', async () => {
+  const warningStatus = {
+    ...status(),
+    check_runs: {
+      ...status().check_runs,
+      summary: 'some_failed',
+      items: [{ name: '[Bits Analysis] Merge Check', status: 'completed', conclusion: 'warning' }, ...status().check_runs.items],
+    },
+  }
+  const { provider } = harness(args => {
+    if (args[1] === 'repo' && args[2] === 'get') return success({ Repository: { Id: '965346' } })
+    if (args[2] === 'get') return success(detail())
+    if (args.includes('status')) return success(warningStatus)
+    if (args.includes('reviewer')) return success({ reviewers: [] })
+    if (args[2] === 'files') return success({ ...comparison(), ...stats(0, 0) })
+    return undefined
+  })
+  const snapshot = await fetchOne(provider)
+  assert.ok(!('code' in snapshot))
+  assert.equal(snapshot.checks[0]?.state, 'failure')
+  assert.equal(snapshot.checksRollup, 'failure')
+})
+
 test('diff returns only verified patches and refuses changed or unproven comparisons', async () => {
   const verified = {
     ...comparison(),

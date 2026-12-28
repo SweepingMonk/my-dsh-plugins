@@ -9,7 +9,7 @@ const ref: ChangeRequestRef = {
 }
 function ok<T>(value: unknown): CliResult<T> { return { ok: true, value: value as T } }
 
-function fixture(overrides: Record<string, unknown> = {}) {
+function fixture(overrides: Record<string, unknown> = {}, versionOverrides: Record<string, unknown> = {}) {
   const calls: string[][] = []
   const rawCalls: string[][] = []
   const cli: Bytedcli = {
@@ -19,7 +19,7 @@ function fixture(overrides: Record<string, unknown> = {}) {
         Id: 'mr-42', TargetRepoId: 'repo-1', SourceRepoId: 'repo-1', SourceBranchName: 'feature', TargetBranchName: 'main',
         Status: 'open', CreatedBy: { Username: 'alice' }, CurrentUser: { CanUpdate: true },
         AutoMerge: true, ...overrides,
-      }, version: { SourceCommitId: 'head-1', BaseCommitId: 'base-1' } })
+      }, version: { SourceCommitId: 'head-1', BaseCommitId: 'base-1', ...versionOverrides } })
       if (args.includes('suggest')) return ok({ suggested_reviewers: [{ username: 'bob' }, { username: 'alice' }] })
       if (args[1] === 'user' && args[2] === 'get') return ok({ User: { Username: 'bob', AvatarURL: null, DisplayName: { Content: 'Bob' } } })
       return ok({ success: true })
@@ -167,4 +167,12 @@ test('auto-merge only issues a disabling update; enabling is refused without a m
   assert.equal((await setAutoMerge(cli, ref, { enabled: true, method: 'squash', headSha: 'head-1' }, new AbortController().signal))?.code, 'failed')
   assert.equal(calls.length, before + 1)
   assert.equal(calls.at(-1)?.[2], 'get')
+})
+
+test('multi-commit versions use SourceRef without allowing a rebase onto an unknown source repository', async () => {
+  const { cli, calls } = fixture({ SourceBranchName: null, SourceRepoId: null }, { SourceRef: 'refs/merge-requests/66/166/18' })
+  assert.equal(await setAutoMerge(cli, ref, { enabled: false }, new AbortController().signal), undefined)
+  const result = await updateBranch(cli, ref, { method: 'rebase', headSha: 'head-1' }, new AbortController().signal)
+  assert.equal(result?.code, 'failed')
+  assert.equal(calls.some(args => args.includes('rebase')), false)
 })

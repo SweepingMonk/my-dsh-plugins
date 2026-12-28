@@ -168,3 +168,15 @@ test('rerun reports partial acceptance as unknown and never retries', async () =
   assert.match(result?.message ?? '', /1 rerun was accepted/)
   assert.equal(operations.length, 2)
 })
+
+test('rerun treats warning as a failed check rather than an unknown conclusion', async () => {
+  const source = [check('warning', 'warning'), check('success', 'succeeded')]
+  const { cli, operations } = harness(() => page(1, source.length, source))
+  const read = await readCompleteChecks(cli, ref, HEAD, new AbortController().signal)
+  assert.equal(read.ok && read.value.unknownCount, 0)
+  const result = await rerunChecks(cli, ref, { headSha: HEAD }, new AbortController().signal)
+  assert.equal(result, undefined)
+  assert.deepEqual(operations.map(args => args.slice(2)), [
+    ['operate', '--repo-id', 'repo-1', '--check-run-id', 'warning', '--operation-id', 're-run'],
+  ])
+})

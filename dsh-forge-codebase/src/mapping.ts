@@ -343,6 +343,12 @@ export function reviewersFrom(reviewerList: unknown, review: unknown, author?: s
   return result
 }
 
+/** Codebase's non-success conclusions used by check rollups and rerun eligibility. */
+export function checkRunIsFailure(item: JsonRecord): boolean {
+  const conclusion = (text(item.conclusion) ?? text(item.Conclusion))?.toLowerCase()
+  return ['failed', 'failure', 'cancelled', 'canceled', 'error', 'timed_out', 'warning'].includes(conclusion ?? '')
+}
+
 function checkStateOf(item: JsonRecord): CheckState {
   const status = text(item.status) ?? text(item.Status)
   const normalizedStatus = status?.toLowerCase()
@@ -354,6 +360,7 @@ function checkStateOf(item: JsonRecord): CheckState {
       return 'success'
     case 'failed':
     case 'failure':
+    case 'warning':
       return 'failure'
     case 'cancelled':
     case 'canceled':
@@ -496,7 +503,8 @@ export function snapshotFrom(sources: SnapshotSources): ChangeRequestSnapshot | 
   const state = normalizeState(mr.Status)
   const headSha = text(version?.SourceCommitId) ?? headShaOf(mr)
   const updatedAt = text(mr.UpdatedAt)
-  const headBranch = text(mr.SourceBranchName)
+  // Stacked/multi-commit changes may not have a source branch. Keep their versioned source ref so the head remains readable.
+  const headBranch = text(mr.SourceBranchName) ?? text(version?.SourceRef) ?? headSha
   const baseBranch = text(mr.TargetBranchName)
   if (state === undefined || headSha === undefined || updatedAt === undefined || headBranch === undefined || baseBranch === undefined) {
     return undefined

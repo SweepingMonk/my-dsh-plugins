@@ -1,7 +1,7 @@
 import type { ChangeRequestRef, ForgeActionFailure, ForgeCheckId, ForgeRerunRequest } from '@deepseek-ai/dsh-experimental-forge/types'
 import type { Bytedcli, CliResult } from './bytedcli.ts'
 import { actionFailure, unavailable } from './failures.ts'
-import { isRecord, latestVersion, repoPathOf, type JsonRecord } from './mapping.ts'
+import { checkRunIsFailure, isRecord, latestVersion, repoPathOf, type JsonRecord } from './mapping.ts'
 
 const PAGE_SIZE = 100
 
@@ -62,7 +62,7 @@ function isPending(item: JsonRecord): boolean {
 }
 
 function isFailure(item: JsonRecord): boolean {
-  return ['failed', 'failure', 'cancelled', 'canceled', 'error', 'timed_out'].includes(text(item.Conclusion)?.toLowerCase() ?? '')
+  return checkRunIsFailure(item)
 }
 
 function isPassed(item: JsonRecord): boolean {

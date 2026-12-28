@@ -43,7 +43,7 @@ function isFailure(value: ForgeCommit[] | ForgeFailure): value is ForgeFailure {
 export async function readCommits(
   cli: Bytedcli, ref: ChangeRequestRef, version: CommitVersion, signal: AbortSignal, limit = 250,
 ): Promise<ForgeCommitList | ForgeFailure> {
-  if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error('codebase-mr-review: the commit limit must be positive')
+  if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error('dsh-forge-codebase: the commit limit must be positive')
   const pages = new Map<number, ForgeCommit[]>()
   const positions: PositionedCommit[] = []
   const seen = new Set<string>()

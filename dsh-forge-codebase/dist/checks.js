@@ -1,5 +1,5 @@
 import { actionFailure, unavailable } from './failures.js';
-import { isRecord, latestVersion, repoPathOf } from './mapping.js';
+import { checkRunIsFailure, isRecord, latestVersion, repoPathOf } from './mapping.js';
 const PAGE_SIZE = 100;
 function text(value) {
     return typeof value === 'string' && value !== '' ? value : undefined;
@@ -43,7 +43,7 @@ function isPending(item) {
     return status !== 'completed' && status !== 'complete' && status !== 'finished';
 }
 function isFailure(item) {
-    return ['failed', 'failure', 'cancelled', 'canceled', 'error', 'timed_out'].includes(text(item.Conclusion)?.toLowerCase() ?? '');
+    return checkRunIsFailure(item);
 }
 function isPassed(item) {
     return ['success', 'succeeded', 'passed', 'neutral', 'skipped'].includes(text(item.Conclusion)?.toLowerCase() ?? '');

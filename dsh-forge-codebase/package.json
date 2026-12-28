@@ -1,5 +1,5 @@
 {
-  "name": "@local/codebase-mr-review",
+  "name": "dsh-forge-codebase",
   "version": "0.1.0",
   "private": true,
   "description": "Codebase (code.byted.org) merge request provider for the DeepSeek Harness change request panel.",
