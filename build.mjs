@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -10,7 +10,8 @@ const plugins = readdirSync(root, { withFileTypes: true })
   .map((entry) => entry.name)
   .sort();
 
-let buildCount = 0;
+const targets = [];
+const missingDependencies = [];
 
 for (const plugin of plugins) {
   const directory = join(root, plugin);
@@ -30,6 +31,23 @@ for (const plugin of plugins) {
     continue;
   }
 
+  targets.push({ plugin, directory });
+  const needsDependencies = [manifest.dependencies, manifest.devDependencies]
+    .some((dependencies) => Object.keys(dependencies ?? {}).length > 0);
+  if (needsDependencies && !statSync(join(directory, "node_modules"), { throwIfNoEntry: false })?.isDirectory()) {
+    missingDependencies.push(plugin);
+  }
+}
+
+if (missingDependencies.length > 0) {
+  console.error("\n构建预检失败：以下插件缺少本地依赖，未启动构建。");
+  for (const plugin of missingDependencies) {
+    console.error(`  [${plugin}] 缺少 node_modules；请在该目录运行 pnpm install --frozen-lockfile --ignore-scripts`);
+  }
+  process.exit(1);
+}
+
+for (const { plugin, directory } of targets) {
   console.log(`\n[${plugin}] pnpm run build`);
   const result = spawnSync(
     pnpm,
@@ -46,8 +64,6 @@ for (const plugin of plugins) {
     );
     process.exit(result.status ?? 1);
   }
-
-  buildCount += 1;
 }
 
-console.log(`\n构建完成：${buildCount} 个插件`);
+console.log(`\n构建完成：${targets.length} 个插件`);
