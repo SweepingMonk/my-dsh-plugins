@@ -59,7 +59,7 @@
 
 ## 环境事实
 
-- 根目录没有 `package.json`、统一 test/CI 或工作区配置；不要在根目录跑 `npm test`，命令都在各插件目录内。
+- 根目录没有 `package.json`、统一 test/CI 或工作区配置；不要在根目录跑 `npm test`。除根目录 `node build.mjs` 全量构建外，命令都在各插件目录内。
 - 各插件互相独立：`markdown-mermaid` 和 `markdown-svg` 是 Client 插件，源码在各自的 `src/`；`web-search-exa` 是 Node 插件，源码在 `src/index.ts`；`opencode-console-reasoning` 是 Host 插件，`index.js` 与 `src/` 即源码。
 - `web-search-anysearch` 是独立 Host 插件，源码在 `src/index.ts` 和 `src/client.ts`，直接调用 AnySearch REST API，不依赖官方插件包。
 - 依赖默认已就绪，不自行触发安装；`docs/` 只放开发规范、方法论与报告模板，不存放代码。
@@ -80,7 +80,7 @@ markdown-mermaid 另有 `npm run test:coverage`，参数见其 manifest；覆盖
 
 ## 易踩的坑
 
-- `markdown-mermaid/client.js` 和 `markdown-svg/client.js` 是 esbuild 产物，Exa 和 AnySearch 在上表列出的 `dist/` 文件是 tsc 产物。构建产物随源码入库：改 `src/` 后必须重新构建，不要手改产物。产物 smoke test 依赖已生成的文件，源码变化时先构建再测试。
+- `markdown-mermaid/client.js` 和 `markdown-svg/client.js` 是随源码入库的 esbuild 产物；Exa、AnySearch 和 Codebase 的 `dist/` 是不纳入 Git 的 tsc 产物。改 `src/` 后必须重新构建，不要手改产物。产物 smoke test 依赖已生成的文件，源码变化或本地安装前先构建再测试。
 - `web-search-exa` 只注册 `exa-search` 和 `exa-fetch`，不覆盖宿主 `web` 行。若已显式指定 Exa，禁用或卸载前先切回其他可用后端，否则会报 `WEB_PROVIDER_CONFIGURED_MISSING`。
 - `web-search-anysearch` 只注册 `anysearch-search` 和 `anysearch-fetch`，不覆盖宿主 `web` 行。若已手动选用，禁用或卸载前先将对应字段切回其他可用后端。
 - Chat Mermaid 和 Chat SVG 仅作用于 Chat 流，不涉及右侧文档预览。

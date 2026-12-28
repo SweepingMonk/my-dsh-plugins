@@ -97,4 +97,4 @@ node --check dist/index.js
 pnpm test               # node --test test/*.test.ts
 ```
 
-`dist/` 是构建产物，随源码提交；修改 `src/` 后要重新构建。版本与真实写入验收需要分别证明：类型/单元测试不等价于 real Codebase mutation 或宿主 UI 已生效。
+`dist/` 是不纳入 Git 的构建产物；本地安装前以及修改 `src/` 后都要执行 `pnpm run build`。版本与真实写入验收需要分别证明：类型/单元测试不等价于 real Codebase mutation 或宿主 UI 已生效。
